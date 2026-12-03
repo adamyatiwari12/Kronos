@@ -1,125 +1,189 @@
-import concurrent.futures
-import time
-import requests
-import statistics
+"""Measure a fixed workload while varying local scheduler worker processes."""
+
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import socket
+import subprocess
+import sys
+import time
 
-API_URL = "http://localhost:8000"
-NUM_JOBS = 50
+import psycopg2
+import requests
 
-def submit_and_poll(job_type):
-    start_time = time.time()
-    
-    # Submit job
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextmanager
+def processes():
+    children = []
+
+    def launch(*args, **kwargs):
+        child = subprocess.Popen([sys.executable, *args], cwd=ROOT, **kwargs)
+        children.append(child)
+        return child
+
     try:
-        resp = requests.post(f"{API_URL}/jobs", json={"type": job_type, "payload": {"data": "benchmark"}})
-        resp.raise_for_status()
-        job_id = resp.json()["id"]
-    except Exception as e:
-        print(f"Error submitting job: {e}")
-        return 0
-    
-    # Poll until finished
-    while True:
-        try:
-            status_resp = requests.get(f"{API_URL}/jobs/{job_id}")
-            status_resp.raise_for_status()
-            status_data = status_resp.json()
-            
-            if status_data["status"] in ("succeeded", "failed"):
-                break
-        except Exception as e:
-            print(f"Error polling job {job_id}: {e}")
-            break
-            
-        time.sleep(0.1) # Aggressive polling for benchmark accuracy
-        
-    end_time = time.time()
-    return end_time - start_time
+        yield launch
+    finally:
+        for child in reversed(children):
+            if child.poll() is None:
+                child.terminate()
+        for child in reversed(children):
+            try:
+                child.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
 
-def run_benchmark(concurrency, job_type="send_email"):
-    latencies = []
-    start_time = time.time()
-    
-    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as executor:
-        futures = [executor.submit(submit_and_poll, job_type) for _ in range(NUM_JOBS)]
-        for future in concurrent.futures.as_completed(futures):
-            latencies.append(future.result())
-            
-    total_time = time.time() - start_time
-    jobs_per_sec = NUM_JOBS / total_time
-    
-    # Convert latencies to ms
-    latencies_ms = [l * 1000 for l in latencies if l > 0]
-    
-    if len(latencies_ms) >= 2:
-        quantiles = statistics.quantiles(latencies_ms, n=100)
-        p50 = quantiles[49]
-        p95 = quantiles[94]
-        p99 = quantiles[98]
-    else:
-        p50 = p95 = p99 = latencies_ms[0] if latencies_ms else 0
-        
-    return jobs_per_sec, p50, p95, p99
+
+def wait_for(url, predicate, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            response = requests.get(url, timeout=1)
+            response.raise_for_status()
+            if predicate(response.json()):
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(f"Readiness check timed out: {url}")
+
+
+def submit_and_poll(url, job_type, poll_seconds, timeout):
+    started = time.monotonic()
+    deadline = started + timeout
+    try:
+        with requests.Session() as client:
+            response = client.post(f"{url}/jobs", json={"type": job_type}, timeout=5)
+            if response.status_code != 201:
+                return "rejected", None, f"POST /jobs returned {response.status_code}"
+            job_id = response.json()["id"]
+            while time.monotonic() < deadline:
+                response = client.get(f"{url}/jobs/{job_id}", timeout=5)
+                response.raise_for_status()
+                status = response.json()["status"]
+                if status == "succeeded":
+                    return status, (time.monotonic() - started) * 1000, None
+                if status == "failed":
+                    return status, None, None
+                time.sleep(poll_seconds)
+    except requests.RequestException as error:
+        return "request_error", None, str(error)
+    return "timed_out", None, None
+
+
+def run_workload(url, args, count):
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=args.clients) as executor:
+        futures = [
+            executor.submit(submit_and_poll, url, args.type, args.poll_seconds, args.timeout)
+            for _ in range(args.jobs)
+        ]
+        outcomes = [future.result() for future in futures]
+    duration = time.monotonic() - started
+    latencies = sorted(latency for _, latency, _ in outcomes if latency is not None)
+
+    def percentile(value):
+        return round(latencies[math.ceil(value * len(latencies)) - 1], 2) if latencies else None
+
+    return {
+        "workers": count,
+        "wall_time_seconds": round(duration, 3),
+        "successful_jobs_per_second": round(len(latencies) / duration, 2),
+        "p50_ms": percentile(0.5),
+        "p95_ms": percentile(0.95),
+        "p99_ms": percentile(0.99),
+        "outcomes": {name: sum(status == name for status, _, _ in outcomes) for name in (
+            "succeeded", "failed", "rejected", "timed_out", "request_error",
+        )},
+        "error_samples": list(dict.fromkeys(reason for _, _, reason in outcomes if reason))[:5],
+        "successful_latencies_ms": [round(value, 2) for value in latencies],
+    }
+
+
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workers", type=positive, nargs="+", default=[1, 2, 4])
+    parser.add_argument("--worker-threads", type=positive, default=2)
+    parser.add_argument("--clients", type=positive, default=12)
+    parser.add_argument("--jobs", type=positive, default=48)
+    parser.add_argument("--type", default="send_email")
+    parser.add_argument("--poll-seconds", type=float, default=0.2)
+    parser.add_argument("--timeout", type=positive, default=30)
+    parser.add_argument("--output", type=Path, default=ROOT / "static" / "benchmark-results.json")
+    args = parser.parse_args()
+    if args.poll_seconds <= 0:
+        parser.error("--poll-seconds must be positive")
+    if not os.environ.get("DATABASE_URL"):
+        parser.error("set DATABASE_URL to a disposable local database, or use scripts/with-local-postgres.sh")
+
+    subprocess.run([sys.executable, "init_db.py"], cwd=ROOT, check=True)
+    with psycopg2.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM jobs), EXISTS (SELECT 1 FROM worker_heartbeats)")
+        if any(cur.fetchone()):
+            parser.error("use a fresh database with no jobs or registered workers")
+        cur.execute("SHOW server_version")
+        postgres_version = cur.fetchone()[0]
+    conn.close()
+
+    results = []
+    with socket.socket() as listener, processes() as launch:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        launch(
+            "-m", "uvicorn", "api.main:app", "--fd", str(listener.fileno()), "--no-access-log",
+            pass_fds=(listener.fileno(),),
+            env={**os.environ, "RATE_LIMIT_CAPACITY": str(max(100, args.jobs))},
+        )
+        wait_for(f"{url}/health", lambda data: data["status"] == "ok")
+        for count in args.workers:
+            with processes() as launch_worker:
+                for _ in range(count):
+                    launch_worker("worker/worker.py", env={**os.environ, "WORKER_THREADS": str(args.worker_threads)}, stdout=subprocess.DEVNULL)
+                wait_for(f"{url}/metrics", lambda data: data["active_workers"] == count)
+                result = run_workload(url, args, count)
+                results.append(result)
+                print(f"{count} worker(s): {result['successful_jobs_per_second']} successful jobs/s · {result['outcomes']}", flush=True)
+                if result["outcomes"]["succeeded"] != args.jobs:
+                    break
+
+    report = {
+        "workload": {
+            "jobs": args.jobs,
+            "job_type": args.type,
+            "clients": args.clients,
+            "worker_threads": args.worker_threads,
+            "worker_counts": args.workers,
+            "poll_seconds": args.poll_seconds,
+            "job_timeout_seconds": args.timeout,
+            "api_rate_limit_capacity": max(100, args.jobs),
+        },
+        "environment": {
+            "platform": platform.platform(),
+            "logical_cpus": os.cpu_count(),
+            "python": platform.python_version(),
+            "postgresql": postgres_version,
+        },
+        "results": results,
+    }
+    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    return int(len(results) != len(args.workers) or any(row["outcomes"]["succeeded"] != args.jobs for row in results))
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Job Scheduler Benchmark")
-    parser.add_argument("--url", default=API_URL, help="API URL to benchmark")
-    parser.add_argument("--jobs", type=int, default=NUM_JOBS, help="Total jobs per concurrency level")
-    parser.add_argument("--type", default="send_email", help="Job type to simulate")
-    args = parser.parse_args()
-    
-    API_URL = args.url
-    NUM_JOBS = args.jobs
-    
-    print(f"Running benchmark against {API_URL} with {NUM_JOBS} '{args.type}' jobs per run...")
-    print(f"{'workers':>8} | {'jobs/sec':>10} | {'p50ms':>7} | {'p95ms':>7} | {'p99ms':>7}")
-    print("-" * 52)
-    
-    results = []
-    inflection_point = None
-    max_throughput = 0
-    
-    for workers in [1, 2, 4, 6, 8, 10]:
-        try:
-            jps, p50, p95, p99 = run_benchmark(workers, args.type)
-            print(f"{workers:>8} | {jps:>10.1f} | {p50:>7.0f} | {p95:>7.0f} | {p99:>7.0f}")
-            
-            results.append({
-                "workers": workers,
-                "throughput": jps,
-                "p50_ms": p50,
-                "p95_ms": p95,
-                "p99_ms": p99
-            })
-            
-            if inflection_point is None:
-                if jps > max_throughput * 1.05:
-                    max_throughput = jps
-                elif workers > 1:
-                    inflection_point = workers
-                    
-        except Exception as e:
-            print(f"{workers:>8} | Error: {e}")
-            break
-
-    inflection_cause = (
-        "Adding client workers stops increasing throughput likely due to DB connection "
-        "pool exhaustion and lock contention. The API limits its connection pool, and aggressive "
-        "polling by multiple clients combined with the backend worker locking the jobs table limits scaling."
-    )
-    
-    if inflection_point:
-        print(f"\nInflection point found at {inflection_point} workers.")
-        print(f"Cause: {inflection_cause}")
-
-    import json
-    import os
-    results_path = os.path.join(os.path.dirname(__file__), "results.json")
-    with open(results_path, "w") as f:
-        json.dump({
-            "results": results,
-            "inflection_point": inflection_point,
-            "inflection_cause": inflection_cause
-        }, f, indent=2)
-    print(f"Saved results to {results_path}")
+    sys.exit(main())
