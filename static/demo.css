@@ -28,6 +28,15 @@ dl { margin: 1rem 0; padding: .8rem; background: #111816; border-radius: .5rem; 
 .story li[data-waiting] { visibility: hidden; }
 .trace-details { margin-top: .85rem; }
 .trace-details summary { color: #bccec5; cursor: pointer; width: fit-content; }
+.sample-orders { margin-bottom: 1rem; }
+.job-reference { color: #b7f68a; font: .85rem ui-monospace, monospace; }
+.report { margin-top: 1rem; padding: .85rem; border-radius: .6rem; background: #111816; }
+.report h3 { margin: 0; font-size: 1rem; }
+.report-totals { margin: .6rem 0; padding: 0; gap: .75rem 1.4rem; }
+.report-totals dd { color: #b7f68a; font-size: 1.2rem; font-weight: 700; }
+.report-table { width: 100%; margin: .45rem 0; border-collapse: collapse; font-size: .85rem; }
+.report-table th, .report-table td { padding: .3rem; text-align: left; border-bottom: 1px solid #36403b; }
+.report-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
 button { background: #b7f68a; color: #172411; border: 1px solid transparent; border-radius: .5rem; font: inherit; font-weight: 700; padding: .6rem .85rem; cursor: pointer; }
 button.secondary { background: transparent; color: #e1eee2; border-color: #64756a; }
 button:disabled { opacity: .6; cursor: default; }

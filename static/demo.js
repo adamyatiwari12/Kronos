@@ -2,6 +2,7 @@ const apiBase = (window.KRONOS_API_URL || "").replace(/\/$/, "");
 const $ = (id) => document.getElementById(id);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const terminal = new Set(["succeeded", "failed"]);
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const labels = {
     submitted: "Submitted to queue", claimed: "Picked up by worker", started: "Started",
     succeeded: "Succeeded", failed: "Failed", retried: "Retry scheduled",
@@ -10,7 +11,7 @@ const labels = {
 const reportMilestones = {
     submitted: "Kronos saved your request in the queue.",
     started: "A worker started the report task.",
-    succeeded: "The worker finished the report task without an error.",
+    succeeded: "The worker finished the task.",
     retried: "The task hit an error. Kronos will try again.",
     requeued_by_watchdog: "The worker stopped responding. Kronos put the task back in the queue.",
     failed: "The report task stopped without finishing.",
@@ -24,6 +25,29 @@ async function json(url, options = {}) {
         throw error;
     }
     return response.json();
+}
+
+function tableRow(...values) {
+    const row = document.createElement("tr");
+    for (const value of values) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+    }
+    return row;
+}
+
+function showReport(container, result) {
+    container.hidden = !result;
+    if (!result) return;
+    const report = $("sales-report").content.cloneNode(true);
+    report.querySelector('[data-field="count"]').textContent = result.order_count;
+    report.querySelector('[data-field="total"]').textContent = usd.format(result.total_revenue_cents / 100);
+    const regions = Object.keys(result.revenue_by_region_cents).sort();
+    report.querySelector('[data-field="regions"]').replaceChildren(...regions.map(
+        (region) => tableRow(region, usd.format(result.revenue_by_region_cents[region] / 100))
+    ));
+    container.replaceChildren(report);
 }
 
 function showTimeline(list, events) {
@@ -48,18 +72,24 @@ function showTimeline(list, events) {
 
 async function loadRecording() {
     const recording = await json("recorded-run.json");
-    const { events } = recording;
+    const { events, result } = recording;
     const list = $("recorded-events");
     const replay = $("replay-recording");
+    const report = $("recorded-report");
+    const job = $("recorded-job");
     const milestones = Array.from($("recorded-summary").children, (step) => ({
         step,
         index: events.findIndex((event) => event.event_type === step.dataset.event),
     }));
     showTimeline(list, events);
+    showReport(report, result);
+    job.textContent = `Job #${recording.job_id} · Worker A → Worker B`;
+    job.hidden = false;
     $("recorded-details").hidden = false;
     replay.hidden = false;
     replay.addEventListener("click", async () => {
         replay.disabled = true;
+        report.hidden = true;
         for (const { step, index } of milestones) {
             step.toggleAttribute("data-waiting", index >= 0);
         }
@@ -73,6 +103,7 @@ async function loadRecording() {
             for (const milestone of milestones) {
                 if (milestone.index === index) milestone.step.removeAttribute("data-waiting");
             }
+            if (event.event_type === "succeeded" && result) report.hidden = false;
         }
         replay.disabled = false;
     });
@@ -92,6 +123,7 @@ function showJob(job, events) {
         return [step];
     }));
     story.hidden = story.children.length === 0;
+    showReport($("live-report"), job.result);
     $("live-details").hidden = false;
     showTimeline($("live-events"), events);
     const descriptions = {
@@ -99,7 +131,7 @@ function showJob(job, events) {
         claimed: "A worker picked up the task.",
         running: "Report task running.",
         retrying: "Waiting to try again.",
-        succeeded: "Report task complete.",
+        succeeded: job.result ? "Sales report ready." : "Report task complete.",
         failed: "Report task failed.",
     };
     const status = $("live-status");
@@ -162,6 +194,7 @@ async function follow(run) {
 $("run-job").addEventListener("click", () => {
     $("job-details").hidden = true;
     $("live-story").hidden = true;
+    $("live-report").hidden = true;
     $("live-details").hidden = true;
     $("live-events").replaceChildren();
     liveRun = { key: crypto.randomUUID() };
@@ -277,6 +310,13 @@ async function loadDeadJobs() {
 }
 
 loadRecording().catch(() => { /* The static walkthrough remains visible. */ });
+json("sample-orders.json").then((orders) => {
+    $("order-rows").replaceChildren(...orders.map(
+        (order) => tableRow(`#${order.id}`, order.region, usd.format(order.amount_cents / 100))
+    ));
+    $("orders-summary").textContent = `View the ${orders.length} sample orders`;
+    $("sample-orders").hidden = false;
+}).catch(() => { /* The displayed result still comes from the job response. */ });
 json("benchmark-results.json").then(({ workload, results }) => {
     $("benchmark-context").textContent = `${workload.jobs} ${workload.job_type} jobs per run · ${workload.clients} client threads · ${workload.worker_threads} threads per worker`;
     bars("benchmark-chart", results.map((run) => [`${run.workers} worker${run.workers === 1 ? "" : "s"}`, run.successful_jobs_per_second]), " jobs/s");

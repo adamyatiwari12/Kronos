@@ -4,7 +4,7 @@ Kronos is a PostgreSQL-backed distributed job scheduler in Python. It supports c
 
 **[Kronos demo](https://adamyatiwari12.github.io/Kronos/)** · **[GitHub](https://github.com/adamyatiwari12/Kronos)**
 
-The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a replay of a real worker crash and recovery before contacting the API. **Run a live job** runs a simulated report and displays its worker ID, attempts, and timeline.
+The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a replay of a real worker crash and recovery before contacting the API. **Run a live job** queues a sales report over [12 sample orders](static/sample-orders.json). The worker computes the order count, total revenue, and revenue by region, and the page shows the result alongside the job timeline.
 ---
 
 ## What makes this interesting
@@ -198,7 +198,7 @@ The job timeline includes submissions, claims, starts, retries, watchdog requeue
 GET /jobs/{id}/timeline
 ```
 
-The [bundled recorded run](static/recorded-run.json) shows a watchdog requeue followed by a different worker completing attempt 2.
+The [bundled recorded run](static/recorded-run.json) shows a watchdog requeue followed by a different worker completing attempt 2 for the same job ID. The recording includes the result returned by the replacement worker.
 
 ---
 
@@ -270,9 +270,9 @@ Throughput counts successful completions per second across the full run. Latenci
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/jobs` | Submit a job. Body: `{type, payload, priority, depends_on?}` |
-| `POST` | `/demo/jobs` | Submit a fixed report job with a UUID `request_id` for safe retries |
+| `POST` | `/demo/jobs` | Submit a sales report over fixed sample data with a UUID `request_id` for safe retries |
 | `GET` | `/health` | Check API and database readiness |
-| `GET` | `/jobs/{id}` | Status, attempts, timestamps, error |
+| `GET` | `/jobs/{id}` | Status, attempts, timestamps, error, and any saved result |
 | `GET` | `/jobs/{id}/timeline` | Full event log across all workers |
 | `GET` | `/jobs/{id}/dependencies` | Dependency tree with live statuses |
 | `GET` | `/jobs` | List jobs. Filter: `?status=pending\|failed\|...` |
