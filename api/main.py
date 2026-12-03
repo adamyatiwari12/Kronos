@@ -10,13 +10,15 @@ import os
 import json
 import time
 import threading
-from uuid import UUID
+from uuid import UUID, NAMESPACE_URL, uuid5
 from fastapi.responses import JSONResponse
 
 # Add the parent directory to sys.path to be able to import db
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event
-from sales_report import SALES_REPORT_TYPE, SAMPLE_ORDERS_PATH
+from sales_report import (
+    CSV_REPORT_TYPE, SALES_REPORT_TYPE, SAMPLE_CSV_PATH, SAMPLE_ORDERS_PATH, VALIDATE_CSV_TYPE,
+)
 
 app = FastAPI(title="Job Scheduler API")
 
@@ -148,6 +150,49 @@ def submit_demo_job(request: DemoJobRequest):
             return job
         cur.execute(lookup, (request_id,))
         return cur.fetchone()
+
+
+@app.post("/demo/workflows", status_code=201)
+def submit_sales_workflow(request: DemoJobRequest):
+    """Create the report and its validation prerequisite in one transaction."""
+    request_id = str(uuid5(NAMESPACE_URL, f"kronos:sales-workflow:{request.request_id}"))
+    lookup = """
+        SELECT report.id AS report_id, d.depends_on_job_id AS validation_id
+        FROM jobs report JOIN job_dependencies d ON d.job_id = report.id
+        WHERE report.demo_request_id = %s
+    """
+    with get_db_connection() as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(lookup, (request_id,))
+        if workflow := cur.fetchone():
+            return workflow
+        allowed, retry_after_ms = demo_rate_limiter.consume()
+        if not allowed:
+            return JSONResponse(status_code=429, content={"retry_after_ms": retry_after_ms})
+        cur.execute(
+            """
+            INSERT INTO jobs (type, demo_request_id) VALUES (%s, %s)
+            ON CONFLICT (demo_request_id) DO NOTHING RETURNING id
+            """,
+            (CSV_REPORT_TYPE, request_id),
+        )
+        report = cur.fetchone()
+        if report is None:
+            cur.execute(lookup, (request_id,))
+            return cur.fetchone()
+
+        cur.execute(
+            "INSERT INTO jobs (type, payload) VALUES (%s, %s) RETURNING id",
+            (VALIDATE_CSV_TYPE, psycopg2.extras.Json({"csv": SAMPLE_CSV_PATH.read_text(encoding="utf-8")})),
+        )
+        validation_id = cur.fetchone()["id"]
+        report_id = report["id"]
+        cur.execute(
+            "INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (%s, %s)",
+            (report_id, validation_id),
+        )
+        log_event(conn, validation_id, "submitted")
+        log_event(conn, report_id, "submitted")
+        return {"report_id": report_id, "validation_id": validation_id}
 
 
 @app.get("/jobs/{job_id}")

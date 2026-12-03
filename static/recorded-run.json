@@ -1,61 +1,61 @@
 {
-  "job_id": 1,
-  "type": "sample_sales_report",
+  "job_id": 3,
+  "type": "csv_sales_report",
   "events": [
     {
       "event_type": "submitted",
       "worker_id": null,
       "metadata": null,
-      "timestamp": "2026-12-03T23:00:47.742359+05:30"
+      "timestamp": "2026-12-04T00:50:42.048577+05:30"
     },
     {
       "event_type": "claimed",
-      "worker_id": "worker-7123953b",
+      "worker_id": "worker-f1bc7025",
       "metadata": {
         "attempt": 1
       },
-      "timestamp": "2026-12-03T23:00:47.799382+05:30"
+      "timestamp": "2026-12-04T00:50:43.137391+05:30"
     },
     {
       "event_type": "started",
-      "worker_id": "worker-7123953b",
+      "worker_id": "worker-f1bc7025",
       "metadata": {
         "attempt": 1
       },
-      "timestamp": "2026-12-03T23:00:47.801052+05:30"
+      "timestamp": "2026-12-04T00:50:43.142080+05:30"
     },
     {
       "event_type": "requeued_by_watchdog",
-      "worker_id": "worker-7123953b",
+      "worker_id": "worker-f1bc7025",
       "metadata": {
         "attempt": 1,
-        "old_worker_id": "worker-7123953b"
+        "old_worker_id": "worker-f1bc7025"
       },
-      "timestamp": "2026-12-03T23:00:49.908146+05:30"
+      "timestamp": "2026-12-04T00:50:45.311786+05:30"
     },
     {
       "event_type": "claimed",
-      "worker_id": "worker-dc25fc6b",
+      "worker_id": "worker-85b81683",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T23:00:50.884580+05:30"
+      "timestamp": "2026-12-04T00:50:46.274229+05:30"
     },
     {
       "event_type": "started",
-      "worker_id": "worker-dc25fc6b",
+      "worker_id": "worker-85b81683",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T23:00:50.889642+05:30"
+      "timestamp": "2026-12-04T00:50:46.278641+05:30"
     },
     {
       "event_type": "succeeded",
-      "worker_id": "worker-dc25fc6b",
+      "worker_id": "worker-85b81683",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T23:00:52.398696+05:30"
+      "timestamp": "2026-12-04T00:50:47.786094+05:30"
     }
   ],
   "result": {
@@ -67,5 +67,18 @@
       "Central": 12796
     }
   },
-  "capture": "Local crash-recovery integration test on PostgreSQL"
+  "validation": {
+    "job_id": 4,
+    "rejected": [
+      {
+        "line": 14,
+        "reason": "Amount must be whole cents."
+      },
+      {
+        "line": 15,
+        "reason": "Sales region is missing."
+      }
+    ]
+  },
+  "capture": "Local CSV workflow crash-recovery integration test on PostgreSQL"
 }

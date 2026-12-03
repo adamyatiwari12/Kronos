@@ -11,7 +11,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event, record_failed_job
-from sales_report import SALES_REPORT_TYPE, build_sales_report
+from sales_report import CSV_REPORT_TYPE, SALES_REPORT_TYPE, VALIDATE_CSV_TYPE, build_sales_report, validate_sales_csv
 
 WORKER_ID = f"worker-{uuid.uuid4().hex[:8]}"
 WORKER_THREADS = int(os.environ.get("WORKER_THREADS", "4"))
@@ -94,13 +94,33 @@ def claim_job(conn):
             
     return job
 
+def get_validated_orders(report_id):
+    with get_db_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT parent.result FROM job_dependencies d
+            JOIN jobs parent ON parent.id = d.depends_on_job_id
+            WHERE d.job_id = %s AND parent.type = %s AND parent.status = 'succeeded'
+            """,
+            (report_id, VALIDATE_CSV_TYPE),
+        )
+        row = cur.fetchone()
+    if row is None or row[0] is None:
+        raise ValueError("The sales report requires a completed CSV validation job.")
+    return row[0]["orders"]
+
+
 def run_handler(job):
     job_type = job["type"]
     print(f"[{WORKER_ID}] Executing job {job['id']} of type {job_type}")
-    if job_type == SALES_REPORT_TYPE:
+    if job_type == VALIDATE_CSV_TYPE:
+        time.sleep(0.8)
+        return validate_sales_csv(job["payload"]["csv"])
+    if job_type in (SALES_REPORT_TYPE, CSV_REPORT_TYPE):
         # Give viewers time to see the running state before the report appears.
         time.sleep(1.5)
-        return build_sales_report(job["payload"]["orders"])
+        orders = get_validated_orders(job["id"]) if job_type == CSV_REPORT_TYPE else job["payload"]["orders"]
+        return build_sales_report(orders)
 
     if job_type == "send_email":
         time.sleep(0.5)

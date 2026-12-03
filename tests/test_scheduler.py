@@ -17,6 +17,10 @@ EXPECTED_REPORT = {
     "total_revenue_cents": 32389,
     "revenue_by_region_cents": {"Central": 12796, "East": 8896, "West": 10697},
 }
+EXPECTED_REJECTIONS = [
+    {"line": 14, "reason": "Amount must be whole cents."},
+    {"line": 15, "reason": "Sales region is missing."},
+]
 
 
 @unittest.skipUnless(os.environ.get("KRONOS_TEST_DATABASE_URL"), "Requires a disposable PostgreSQL database")
@@ -95,12 +99,6 @@ class SchedulerIntegrationTests(unittest.TestCase):
         dead = [job for job in self.api.list_dead_jobs() if job["original_job_id"] == exhausted]
         self.assertEqual(len(dead), 1)
 
-        if output := os.environ.get("KRONOS_RECORDING_PATH"):
-            Path(output).write_text(json.dumps({
-                "job_id": job_id, "type": recovered["type"], "events": events, "result": recovered["result"],
-                "capture": "Local crash-recovery integration test on PostgreSQL",
-            }, default=lambda value: value.isoformat(), indent=2) + "\n")
-
     def test_diamond_dependencies_and_concurrent_claims(self):
         root = self.submit("generate_report")
         left = self.submit("send_email", priority=8, depends_on=[root])
@@ -116,6 +114,37 @@ class SchedulerIntegrationTests(unittest.TestCase):
         for job_id in (root, left, right, leaf):
             events = self.api.get_job_timeline(job_id)
             self.assertEqual([row["event_type"] for row in events], ["submitted", "claimed", "started", "succeeded"])
+
+    def test_csv_workflow_recovers_after_report_worker_crash(self):
+        workflow = self.api.submit_sales_workflow(self.api.DemoJobRequest(request_id=uuid4()))
+        validation_id, report_id = workflow["validation_id"], workflow["report_id"]
+        starter = self.launch("worker/worker.py")
+        started = self.wait_for(lambda: self.status(report_id, "running"), "report job to start")
+        self.stop(starter)
+        validation = self.api.get_job_status(validation_id)
+        self.assertEqual(validation["status"], "succeeded")
+        self.assertLessEqual(validation["finished_at"], started["claimed_at"])
+        self.assertEqual(validation["result"]["rejected"], EXPECTED_REJECTIONS)
+
+        self.launch("worker/watchdog.py")
+        self.launch("worker/worker.py")
+        recovered = self.wait_for(lambda: self.status(report_id, "succeeded"), "replacement worker to save the report")
+        self.assertNotEqual(recovered["worker_id"], started["worker_id"])
+        self.assertEqual(recovered["attempts"], 2)
+        self.assertEqual(recovered["result"], EXPECTED_REPORT)
+        events = self.api.get_job_timeline(report_id)
+        self.assertEqual([row["event_type"] for row in events], [
+            "submitted", "claimed", "started", "requeued_by_watchdog", "claimed", "started", "succeeded",
+        ])
+        self.assertEqual(events[3]["worker_id"], started["worker_id"])
+        self.assertEqual(events[-1]["worker_id"], recovered["worker_id"])
+
+        if output := os.environ.get("KRONOS_RECORDING_PATH"):
+            Path(output).write_text(json.dumps({
+                "job_id": report_id, "type": recovered["type"], "events": events, "result": recovered["result"],
+                "validation": {"job_id": validation_id, "rejected": validation["result"]["rejected"]},
+                "capture": "Local CSV workflow crash-recovery integration test on PostgreSQL",
+            }, default=lambda value: value.isoformat(), indent=2) + "\n")
 
     def test_displaced_worker_cannot_finish_a_new_claim(self):
         from worker import worker
@@ -162,24 +191,26 @@ class SchedulerIntegrationTests(unittest.TestCase):
                 "Origin": origin, "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "content-type",
             }
-            cors = requests.options(f"{url}/demo/jobs", headers=headers, timeout=2)
+            cors = requests.options(f"{url}/demo/workflows", headers=headers, timeout=2)
             self.assertEqual(cors.headers["Access-Control-Allow-Origin"], origin)
 
-            # Concurrent requests with one key must return the same persisted job.
+            # Concurrent requests with one key must return the same pair of jobs.
             request = {"request_id": str(uuid4())}
 
             def submit():
-                result = requests.post(f"{url}/demo/jobs", json=request, timeout=3)
+                result = requests.post(f"{url}/demo/workflows", json=request, timeout=3)
                 result.raise_for_status()
-                return result.json()["id"]
+                workflow = result.json()
+                return workflow["validation_id"], workflow["report_id"]
 
             with ThreadPoolExecutor(max_workers=4) as executor:
                 ids = set(executor.map(lambda _: submit(), range(4)))
             self.assertEqual(len(ids), 1)
-            job_id = ids.pop()
+            validation_id, job_id = ids.pop()
             queued = requests.get(f"{url}/jobs/{job_id}", timeout=2)
             queued.raise_for_status()
             self.assertIsNone(queued.json()["result"])
+            self.assertEqual(queued.json()["status"], "pending")
             self.launch("worker/worker.py")
             self.wait_for(lambda: self.status(job_id, "succeeded"), "live demo job completion")
 
@@ -191,7 +222,10 @@ class SchedulerIntegrationTests(unittest.TestCase):
             events = get(f"/jobs/{job_id}/timeline").json()
             self.assertEqual([row["event_type"] for row in events], ["submitted", "claimed", "started", "succeeded"])
             job = get(f"/jobs/{job_id}").json()
+            validated = get(f"/jobs/{validation_id}").json()
             self.assertEqual(job["result"], EXPECTED_REPORT)
-            self.assertEqual(job["payload"]["orders"], get("/static/sample-orders.json").json())
-            self.assertIn("Run a live job", get("/static/").text)
+            self.assertEqual(validated["result"]["orders"], get("/static/sample-orders.json").json())
+            self.assertEqual(validated["result"]["rejected"], EXPECTED_REJECTIONS)
+            self.assertEqual(validated["payload"]["csv"], get("/static/sales-import.csv").text)
+            self.assertEqual([item["id"] for item in get(f"/jobs/{job_id}/dependencies").json()], [validation_id])
             self.assertEqual(get("/static/recorded-run.json").json()["events"][-1]["event_type"], "succeeded")

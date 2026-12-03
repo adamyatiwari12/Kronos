@@ -1,0 +1,15 @@
+id,region,amount_cents
+101,East,1299
+102,West,5000
+103,Central,3199
+104,East,3499
+105,West,1299
+106,Central,2599
+107,East,2499
+108,West,2399
+109,Central,1499
+110,East,1599
+111,West,1999
+112,Central,5499
+113,West,pending
+114,,899
