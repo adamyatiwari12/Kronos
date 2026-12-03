@@ -19,15 +19,21 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/configure-pages@v6.0.0
       - name: Configure demo API
         env:
           KRONOS_API_URL: ${{ vars.KRONOS_API_URL || 'https://kronos-rtdz.onrender.com' }}
         run: |
           node -e 'const url = new URL(process.env.KRONOS_API_URL); if (url.protocol !== "https:" || url.href !== url.origin + "/") throw new Error("Set KRONOS_API_URL to an HTTPS origin"); process.stdout.write("window.KRONOS_API_URL = " + JSON.stringify(url.origin) + ";\n")' > static/config.js
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5.0.0
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: static
-      - uses: actions/deploy-pages@v4
+      # Pages can briefly see a stale artifact list after a successful upload.
+      - name: Wait for Pages artifact to become visible
+        run: sleep 60
+      - uses: actions/deploy-pages@v5.0.1
         id: deploy
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
