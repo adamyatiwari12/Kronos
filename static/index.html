@@ -3,18 +3,18 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Watch and run a job on Kronos, a PostgreSQL-backed distributed scheduler.">
+    <meta name="description" content="Run a CSV-to-sales-report workflow on Kronos, a PostgreSQL-backed job scheduler.">
     <title>Kronos · Job Scheduler</title>
-    <link rel="stylesheet" href="demo.css?v=3">
+    <link rel="stylesheet" href="demo.css?v=4">
     <script defer src="config.js"></script>
-    <script defer src="demo.js?v=4"></script>
+    <script defer src="demo.js?v=5"></script>
 </head>
 <body>
     <header><a class="brand" href="./" aria-label="Kronos home"><span aria-hidden="true">◈</span> Kronos</a><a href="https://github.com/adamyatiwari12/Kronos">Source ↗</a></header>
     <main>
         <div class="intro">
-            <h1>Background job scheduler</h1>
-            <p>Kronos lets an app hand off slow tasks, like generating a report, so the app can keep responding while the work runs in the background.</p>
+            <h1>From order file to sales report</h1>
+            <p>Kronos runs jobs in the background so an app can keep responding. See it check an orders CSV, flag invalid rows, and total the valid sales by region.</p>
             <dl class="job-flow" aria-label="How a background job runs">
                 <div><dt>Job</dt><dd>A task the app asks Kronos to run.</dd></div>
                 <div><dt>Queue</dt><dd>Where tasks wait until a worker is free.</dd></div>
@@ -25,6 +25,7 @@
             <section class="panel recorded" aria-labelledby="recorded-title">
                 <span class="label">Recorded crash recovery</span>
                 <h2 id="recorded-title">What if a worker stops mid-task?</h2>
+                <p id="recorded-validation" hidden></p>
                 <p id="recorded-job" class="job-reference" hidden></p>
                 <ol id="recorded-summary" class="story">
                     <li data-event="started">Worker A starts the sales report.</li>
@@ -40,28 +41,42 @@
             </section>
             <section class="panel live" aria-labelledby="live-title">
                 <span class="label">Live demo</span>
-                <h2 id="live-title">Build a sales report</h2>
-                <p>Kronos gives a worker a set of sample orders to total and group by region.</p>
-                <details id="sample-orders" class="trace-details sample-orders" hidden>
-                    <summary id="orders-summary">View sample orders</summary>
-                    <table class="report-table">
-                        <thead><tr><th scope="col">Order</th><th scope="col">Region</th><th scope="col">Amount</th></tr></thead>
-                        <tbody id="order-rows"></tbody>
-                    </table>
+                <h2 id="live-title">Run the sales import</h2>
+                <p>The sample CSV has 14 orders, including two invalid rows. The report uses the orders that pass validation.</p>
+                <details class="trace-details sample-orders">
+                    <summary>View the sample CSV</summary>
+                    <pre id="sample-csv" class="csv-preview" hidden></pre>
+                    <a href="sales-import.csv" download>Download the sample CSV</a>
                 </details>
-                <button id="run-job" type="button">Run a live job</button>
+                <button id="run-job" type="button">Run live workflow</button>
                 <button id="retry-job" class="secondary" type="button" hidden>Retry connection</button>
                 <p id="live-status" role="status">The demo server may need a moment to start.</p>
-                <ol id="live-story" class="story" aria-label="Live report progress" hidden></ol>
+                <ol class="pipeline" aria-label="Live workflow progress">
+                    <li id="validation-step">
+                        <h3>Validate CSV</h3>
+                        <p id="validation-status">Check order IDs, regions, and amounts.</p>
+                        <p id="validation-ref" class="job-reference" hidden></p>
+                    </li>
+                    <li id="report-step">
+                        <h3>Build sales report</h3>
+                        <p id="report-status">Waits for validation to finish.</p>
+                        <p id="report-ref" class="job-reference" hidden></p>
+                    </li>
+                </ol>
+                <details id="row-issues" class="trace-details" hidden>
+                    <summary>View flagged rows</summary>
+                    <table class="report-table">
+                        <thead><tr><th scope="col">CSV line</th><th scope="col">Problem</th></tr></thead>
+                        <tbody id="issue-rows"></tbody>
+                    </table>
+                </details>
                 <div id="live-report" class="report" hidden></div>
-                <dl id="job-details" hidden>
-                    <div><dt>Job ID</dt><dd id="job-id"></dd></div>
-                    <div><dt>Worker ID</dt><dd id="worker-id"></dd></div>
-                    <div><dt>Try number</dt><dd id="attempt"></dd></div>
-                </dl>
                 <details id="live-details" class="trace-details" hidden>
-                    <summary>View the event log</summary>
-                    <ol id="live-events" class="timeline"></ol>
+                    <summary>View job timestamps and worker IDs</summary>
+                    <h3>Validation events</h3>
+                    <ol id="validation-events" class="timeline"></ol>
+                    <h3>Report events</h3>
+                    <ol id="report-events" class="timeline"></ol>
                 </details>
             </section>
         </div>

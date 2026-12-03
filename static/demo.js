@@ -8,13 +8,12 @@ const labels = {
     succeeded: "Succeeded", failed: "Failed", retried: "Retry scheduled",
     retry_ready: "Ready to retry", requeued_by_watchdog: "Worker stopped. Job queued again.",
 };
-const reportMilestones = {
-    submitted: "Kronos saved your request in the queue.",
-    started: "A worker started the report task.",
-    succeeded: "The worker finished the task.",
-    retried: "The task hit an error. Kronos will try again.",
-    requeued_by_watchdog: "The worker stopped responding. Kronos put the task back in the queue.",
-    failed: "The report task stopped without finishing.",
+const stageStatus = {
+    pending: "Waiting for a worker.",
+    claimed: "A worker picked up this job.",
+    retrying: "Waiting to try again.",
+    succeeded: "Complete.",
+    failed: "This job failed.",
 };
 
 async function json(url, options = {}) {
@@ -83,7 +82,12 @@ async function loadRecording() {
     }));
     showTimeline(list, events);
     showReport(report, result);
-    job.textContent = `Job #${recording.job_id} · Worker A → Worker B`;
+    if (recording.validation) {
+        const validation = $("recorded-validation");
+        validation.textContent = `Validation job #${recording.validation.job_id} flagged ${recording.validation.rejected.length} rows before the report started.`;
+        validation.hidden = false;
+    }
+    job.textContent = `Report job #${recording.job_id} · Worker A → Worker B`;
     job.hidden = false;
     $("recorded-details").hidden = false;
     replay.hidden = false;
@@ -109,33 +113,51 @@ async function loadRecording() {
     });
 }
 
-function showJob(job, events) {
-    $("job-details").hidden = false;
-    $("job-id").textContent = `#${job.id}`;
-    $("worker-id").textContent = job.worker_id || "Awaiting worker";
-    $("attempt").textContent = job.attempts || "Waiting to start";
-    const story = $("live-story");
-    story.replaceChildren(...events.flatMap(({ event_type }) => {
-        const description = reportMilestones[event_type];
-        if (!description) return [];
-        const step = document.createElement("li");
-        step.textContent = description;
-        return [step];
-    }));
-    story.hidden = story.children.length === 0;
-    showReport($("live-report"), job.result);
-    $("live-details").hidden = false;
-    showTimeline($("live-events"), events);
-    const descriptions = {
-        pending: "Waiting for a worker.",
-        claimed: "A worker picked up the task.",
-        running: "Report task running.",
-        retrying: "Waiting to try again.",
-        succeeded: job.result ? "Sales report ready." : "Report task complete.",
-        failed: "Report task failed.",
+function showStage(stage, job, description, state = job?.status) {
+    const step = $(`${stage}-step`);
+    if (state) step.dataset.status = state;
+    else delete step.dataset.status;
+    $(`${stage}-status`).textContent = description;
+    const reference = $(`${stage}-ref`);
+    reference.hidden = !job;
+    if (job) {
+        reference.textContent = [
+            `Job #${job.id}`, job.worker_id, job.attempts && `Attempt ${job.attempts}`,
+        ].filter(Boolean).join(" · ");
+    }
+}
+
+function showWorkflow(validation, report, validationEvents, reportEvents) {
+    const checked = validation.result;
+    showStage("validation", validation, checked
+        ? `${checked.orders.length} orders accepted · ${checked.rejected.length} rows flagged`
+        : validation.status === "running" ? "Checking the CSV rows…" : stageStatus[validation.status]);
+
+    const blocked = report.status === "pending" && validation.status !== "succeeded";
+    const reportStatus = {
+        ...stageStatus,
+        running: "Calculating revenue by region…",
+        succeeded: "Sales report ready.",
     };
+    showStage("report", report,
+        blocked ? "Waits for validation to succeed." : reportStatus[report.status],
+        blocked && validation.status === "failed" ? "blocked" : report.status);
+
+    $("row-issues").hidden = !checked?.rejected.length;
+    if (checked) {
+        $("issue-rows").replaceChildren(...checked.rejected.map((issue) => tableRow(issue.line, issue.reason)));
+    }
+    showReport($("live-report"), report.result);
+    $("live-details").hidden = false;
+    showTimeline($("validation-events"), validationEvents);
+    showTimeline($("report-events"), reportEvents);
+
     const status = $("live-status");
-    const description = descriptions[job.status] || job.status;
+    let description = "Validation and report jobs are queued.";
+    if (validation.status === "failed") description = "Validation failed. The report stayed queued.";
+    else if (report.status === "failed") description = "The report job failed.";
+    else if (report.status === "succeeded") description = "Workflow complete.";
+    else if (validation.status === "succeeded") description = "Validation complete. The report can now run.";
     if (status.textContent !== description) status.textContent = description;
 }
 
@@ -148,55 +170,61 @@ async function follow(run) {
     retry.hidden = true;
     let failures = 0;
     const deadline = Date.now() + 90000;
-    status.textContent = run.id ? "Reconnecting to your job…" : "Connecting to the demo server…";
+    status.textContent = run.workflow ? "Reconnecting to your workflow…" : "Connecting to the demo server…";
     while (Date.now() < deadline) {
         try {
-            if (!run.id) {
+            if (!run.workflow) {
                 await json(`${apiBase}/health`);
                 status.textContent = "Sending your report request…";
-                const job = await json(`${apiBase}/demo/jobs`, {
+                run.workflow = await json(`${apiBase}/demo/workflows`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ request_id: run.key }),
                 });
-                run.id = job.id;
             }
-            // Read status first. Its transition and event commit together.
-            const job = await json(`${apiBase}/jobs/${run.id}`);
-            const events = await json(`${apiBase}/jobs/${run.id}/timeline`);
-            showJob(job, events);
-            if (terminal.has(job.status)) {
+            const { report_id, validation_id } = run.workflow;
+            const reportUrl = `${apiBase}/jobs/${report_id}`;
+            const validationUrl = `${apiBase}/jobs/${validation_id}`;
+            // Read the dependent job first so an active report always follows completed validation.
+            const report = await json(reportUrl);
+            const validation = await json(validationUrl);
+            const [validationEvents, reportEvents] = await Promise.all([
+                json(`${validationUrl}/timeline`), json(`${reportUrl}/timeline`),
+            ]);
+            showWorkflow(validation, report, validationEvents, reportEvents);
+            if (terminal.has(report.status) || validation.status === "failed") {
                 start.disabled = false;
-                start.textContent = "Run another job";
+                start.textContent = "Run again";
                 return;
             }
             failures = 0;
             await delay(700);
         } catch (error) {
-            if (error.status === 404 && run.id) {
-                status.textContent = "The server no longer has this job.";
+            if (error.status === 404) {
+                status.textContent = run.workflow ? "The server no longer has this workflow."
+                    : "The demo server has yet to enable the live workflow.";
                 start.disabled = false;
                 return;
             }
             failures += 1;
             status.textContent = error.status === 429
                 ? "The demo is busy. Waiting to send your request…"
-                : run.id ? "Connection interrupted. Reconnecting to your job…"
+                : run.workflow ? "Connection interrupted. Reconnecting to your workflow…"
                     : "Waiting for the demo server to start. Trying again…";
             await delay(Math.min(4000, 800 * failures));
         }
     }
-    status.textContent = run.id ? "Live updates paused. Reconnect to keep following this job."
+    status.textContent = run.workflow ? "Live updates paused. Reconnect to keep following this workflow."
         : "The demo server is taking longer than expected. Retry to send the same request.";
     retry.hidden = false;
 }
 
 $("run-job").addEventListener("click", () => {
-    $("job-details").hidden = true;
-    $("live-story").hidden = true;
+    showStage("validation", null, "Check order IDs, regions, and amounts.");
+    showStage("report", null, "Waits for validation to finish.");
+    $("row-issues").hidden = true;
     $("live-report").hidden = true;
     $("live-details").hidden = true;
-    $("live-events").replaceChildren();
     liveRun = { key: crypto.randomUUID() };
     follow(liveRun);
 });
@@ -310,13 +338,12 @@ async function loadDeadJobs() {
 }
 
 loadRecording().catch(() => { /* The static walkthrough remains visible. */ });
-json("sample-orders.json").then((orders) => {
-    $("order-rows").replaceChildren(...orders.map(
-        (order) => tableRow(`#${order.id}`, order.region, usd.format(order.amount_cents / 100))
-    ));
-    $("orders-summary").textContent = `View the ${orders.length} sample orders`;
-    $("sample-orders").hidden = false;
-}).catch(() => { /* The displayed result still comes from the job response. */ });
+fetch("sales-import.csv", { signal: AbortSignal.timeout(8000) }).then(async (response) => {
+    if (!response.ok) return;
+    const preview = $("sample-csv");
+    preview.textContent = await response.text();
+    preview.hidden = false;
+}).catch(() => { /* The sample remains available through its download link. */ });
 json("benchmark-results.json").then(({ workload, results }) => {
     $("benchmark-context").textContent = `${workload.jobs} ${workload.job_type} jobs per run · ${workload.clients} client threads · ${workload.worker_threads} threads per worker`;
     bars("benchmark-chart", results.map((run) => [`${run.workers} worker${run.workers === 1 ? "" : "s"}`, run.successful_jobs_per_second]), " jobs/s");

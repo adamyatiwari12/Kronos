@@ -4,7 +4,15 @@ Kronos is a PostgreSQL-backed distributed job scheduler in Python. It supports c
 
 **[Kronos demo](https://adamyatiwari12.github.io/Kronos/)** · **[GitHub](https://github.com/adamyatiwari12/Kronos)**
 
-The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a replay of a real worker crash and recovery before contacting the API. **Run a live job** queues a sales report over [12 sample orders](static/sample-orders.json). The worker computes the order count, total revenue, and revenue by region, and the page shows the result alongside the job timeline.
+The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a recorded worker crash and recovery before contacting the API. **Run live workflow** validates a [sample sales CSV](static/sales-import.csv), then runs a dependent job that computes revenue by region from the accepted rows.
+
+### Interview walkthrough
+
+1. Open the sample CSV and run the workflow. Validation accepts 12 orders and reports why two rows were flagged.
+2. Watch the report wait for validation. It reads the validated rows and calculates **$323.89** in total revenue.
+3. Replay the recorded run. After validation succeeded, the first report worker was stopped. A replacement worker processed the same report job and produced the same result.
+
+The jobs pause briefly in the demo so their running states are visible. Expand the event logs to see the timestamps, job IDs, worker IDs, and attempts.
 ---
 
 ## What makes this interesting
@@ -282,6 +290,7 @@ The runner also supports `linear`, `tree`, and seeded `random` graphs. It report
 |--------|----------|-------------|
 | `POST` | `/jobs` | Submit a job. Body: `{type, payload, priority, depends_on?}` |
 | `POST` | `/demo/jobs` | Submit a sales report over fixed sample data with a UUID `request_id` for safe retries |
+| `POST` | `/demo/workflows` | Submit linked validation and report jobs with a UUID `request_id` |
 | `GET` | `/health` | Check API and database readiness |
 | `GET` | `/jobs/{id}` | Status, attempts, timestamps, error, and any saved result |
 | `GET` | `/jobs/{id}/timeline` | Full event log across all workers |
@@ -301,8 +310,10 @@ The runner also supports `linear`, `tree`, and seeded `random` graphs. It report
 | `resize_image` | sleep 1–2s random | Simulates CPU-bound work |
 | `generate_report` | sleep 2–3s | Simulates long-running task |
 | `flaky_task` | fails 40% of the time | Exercises retry logic and DLQ |
+| `validate_sales_csv` | Reads order CSV rows and records accepted rows and validation errors | First job in the sales workflow |
+| `csv_sales_report` | Totals accepted orders and revenue by region | Runs after validation succeeds |
 
-Job handlers simulate real work with `sleep`. The scheduler's behavior around them — claiming, retrying, recovering, dependency ordering — is what's being tested.
+The email, image, and flaky-task handlers simulate work for benchmark and reliability tests. The CSV workflow validates and summarizes actual file contents.
 
 ---
 

@@ -29,7 +29,16 @@ dl { margin: 1rem 0; padding: .8rem; background: #111816; border-radius: .5rem; 
 .trace-details { margin-top: .85rem; }
 .trace-details summary { color: #bccec5; cursor: pointer; width: fit-content; }
 .sample-orders { margin-bottom: 1rem; }
+.csv-preview { max-height: 14rem; overflow: auto; padding: .75rem; background: #111816; font: .86rem ui-monospace, monospace; }
 .job-reference { color: #b7f68a; font: .85rem ui-monospace, monospace; }
+.pipeline { padding-left: 1.4rem; margin: 1rem 0; }
+.pipeline li { padding: .6rem .75rem; margin: .5rem 0; border-left: 2px solid #64756a; background: #111816; }
+.pipeline li[data-status="running"], .pipeline li[data-status="succeeded"] { border-color: #b7f68a; }
+.pipeline li[data-status="failed"], .pipeline li[data-status="blocked"] { border-color: #ffb197; }
+.pipeline h3, .trace-details h3 { margin: 0; font-size: .95rem; }
+.pipeline p { margin: .25rem 0 0; }
+.trace-details h3 { margin-top: 1rem; }
+#row-issues :is(th, td) { text-align: left; }
 .report { margin-top: 1rem; padding: .85rem; border-radius: .6rem; background: #111816; }
 .report h3 { margin: 0; font-size: 1rem; }
 .report-totals { margin: .6rem 0; padding: 0; gap: .75rem 1.4rem; }
