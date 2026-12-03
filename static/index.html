@@ -5,40 +5,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Watch and run a job on Kronos, a PostgreSQL-backed distributed scheduler.">
     <title>Kronos · Job Scheduler</title>
-    <link rel="stylesheet" href="demo.css">
+    <link rel="stylesheet" href="demo.css?v=2">
     <script defer src="config.js"></script>
-    <script defer src="demo.js?v=2"></script>
+    <script defer src="demo.js?v=3"></script>
 </head>
 <body>
     <header><a class="brand" href="./" aria-label="Kronos home"><span aria-hidden="true">◈</span> Kronos</a><a href="https://github.com/adamyatiwari12/Kronos">Source ↗</a></header>
     <main>
         <div class="intro">
             <h1>Background job scheduler</h1>
-            <p>When an app needs to do something slow, like generate a report, it can send the task to Kronos and keep responding. Kronos saves the job in PostgreSQL until a worker process can run it.</p>
+            <p>Kronos lets an app hand off slow tasks, like generating a report, so the app can keep responding while the work runs in the background.</p>
+            <dl class="job-flow" aria-label="How a background job runs">
+                <div><dt>Job</dt><dd>A task the app asks Kronos to run.</dd></div>
+                <div><dt>Queue</dt><dd>Where tasks wait until a worker is free.</dd></div>
+                <div><dt>Worker</dt><dd>A program that takes a task from the queue and runs it.</dd></div>
+            </dl>
         </div>
         <div class="runs">
             <section class="panel recorded" aria-labelledby="recorded-title">
                 <span class="label">Recorded crash recovery</span>
-                <h2 id="recorded-title">A second worker finishes the job</h2>
-                <p>We stopped the first worker mid-report. Kronos put the same job back in the queue, and another worker finished it.</p>
-                <div id="recorded-summary" class="trace-preview">Worker stops → Job goes back in the queue → Second worker finishes</div>
-                <ol id="recorded-events" class="timeline" hidden></ol>
-                <button id="replay-recording" class="secondary" type="button" hidden>Replay recorded timeline</button>
-                <small>Recorded during an integration test with a simulated report task.</small>
+                <h2 id="recorded-title">What if a worker stops mid-task?</h2>
+                <ol id="recorded-summary" class="story">
+                    <li data-event="started">The first worker starts the report task.</li>
+                    <li data-event="requeued_by_watchdog">We stop that worker. Kronos notices and puts the task back in the queue.</li>
+                    <li data-event="succeeded">A second worker picks up the same task and finishes it without an error.</li>
+                </ol>
+                <button id="replay-recording" class="secondary" type="button" hidden>Replay recorded run</button>
+                <details id="recorded-details" class="trace-details" hidden>
+                    <summary>View timestamps and worker IDs</summary>
+                    <ol id="recorded-events" class="timeline"></ol>
+                </details>
+                <small>Recorded during a test with a simulated report task.</small>
             </section>
             <section class="panel live" aria-labelledby="live-title">
                 <span class="label">Live demo</span>
-                <h2 id="live-title">Try it with a new job</h2>
-                <p>Submit a simulated report and watch a worker pick it up and finish it.</p>
+                <h2 id="live-title">Follow your own report task</h2>
+                <p>This runs a short simulation of generating a report. Watch it wait in the queue, then see what the worker does.</p>
                 <button id="run-job" type="button">Run a live job</button>
                 <button id="retry-job" class="secondary" type="button" hidden>Retry connection</button>
-                <p id="live-status" role="status">The first run may take longer while the API starts.</p>
+                <p id="live-status" role="status">The demo server may need a moment to start.</p>
+                <ol id="live-story" class="story" aria-label="Live report progress" hidden></ol>
                 <dl id="job-details" hidden>
-                    <div><dt>Job</dt><dd id="job-id"></dd></div>
-                    <div><dt>Worker</dt><dd id="worker-id"></dd></div>
-                    <div><dt>Attempt</dt><dd id="attempt"></dd></div>
+                    <div><dt>Job ID</dt><dd id="job-id"></dd></div>
+                    <div><dt>Worker ID</dt><dd id="worker-id"></dd></div>
+                    <div><dt>Try number</dt><dd id="attempt"></dd></div>
                 </dl>
-                <ol id="live-events" class="timeline"></ol>
+                <details id="live-details" class="trace-details" hidden>
+                    <summary>View the event log</summary>
+                    <ol id="live-events" class="timeline"></ol>
+                </details>
             </section>
         </div>
         <section class="panel aggregates" aria-labelledby="metrics-title">

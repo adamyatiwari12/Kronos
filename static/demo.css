@@ -8,17 +8,26 @@ a { color: #bccec5; text-underline-offset: .25em; }
 .brand { color: #f0f3e9; text-decoration: none; font-weight: 750; letter-spacing: .03em; }
 .brand span { color: #b7f68a; margin-right: .35rem; }
 main { padding-bottom: 3rem; }
-.intro { margin: clamp(2.4rem, 6vw, 5rem) 0 2rem; }
-h1 { font-size: clamp(2.5rem, 6.5vw, 5.4rem); line-height: 1.02; letter-spacing: -.06em; margin: 0; }
-.intro p { max-width: 37rem; font-size: 1.08rem; }
+.intro { margin: clamp(1.8rem, 4vw, 3.5rem) 0 1.3rem; }
+h1 { font-size: clamp(2.4rem, 5.8vw, 4.6rem); line-height: 1.02; letter-spacing: -.06em; margin: 0; }
+.intro p { max-width: 43rem; font-size: 1.08rem; }
+.job-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin: 1.25rem 0 0; padding: 0; background: transparent; }
+.job-flow div { padding: .75rem .9rem; border-top: 1px solid #64756a; }
+.job-flow dt { color: #b7f68a; font-size: 1rem; font-weight: 700; }
+.job-flow dd { color: #bcc9c0; font: inherit; line-height: 1.4; }
 p, small { color: #bcc9c0; line-height: 1.55; }
 h2 { margin: .6rem 0; font-size: clamp(1.35rem, 3vw, 1.8rem); letter-spacing: -.025em; }
 .runs { display: grid; grid-template-columns: 1.2fr 1fr; gap: 1rem; }
 .panel { padding: clamp(1.15rem, 3vw, 2rem); background: #192020; border: 1px solid #36403b; border-radius: 1rem; }
 .recorded { background: #1c2823; }
 .label { color: #b7f68a; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .10em; }
-.trace-preview, dl { margin: 1rem 0; padding: .8rem; background: #111816; border-radius: .5rem; }
-.trace-preview { color: #daf5cb; line-height: 1.65; }
+dl { margin: 1rem 0; padding: .8rem; background: #111816; border-radius: .5rem; }
+.story { margin: 1rem 0; padding-left: 1.4rem; color: #edf0e9; line-height: 1.45; }
+.story li { padding: .4rem 0 .4rem .2rem; }
+.story li::marker { color: #b7f68a; font-weight: 700; font-variant-numeric: tabular-nums; }
+.story li[data-waiting] { visibility: hidden; }
+.trace-details { margin-top: .85rem; }
+.trace-details summary { color: #bccec5; cursor: pointer; width: fit-content; }
 button { background: #b7f68a; color: #172411; border: 1px solid transparent; border-radius: .5rem; font: inherit; font-weight: 700; padding: .6rem .85rem; cursor: pointer; }
 button.secondary { background: transparent; color: #e1eee2; border-color: #64756a; }
 button:disabled { opacity: .6; cursor: default; }
@@ -37,6 +46,10 @@ dd { margin: .15rem 0 0; font-family: ui-monospace, monospace; font-size: .87rem
 .bars li { display: grid; grid-template-columns: 8rem minmax(2rem, 1fr) 5.5rem; align-items: center; gap: .5rem; font-size: .9rem; }
 .bars progress { width: 100%; accent-color: #b7f68a; }
 @media (max-width: 46rem) { .runs { grid-template-columns: 1fr; } }
+@media (max-width: 35rem) {
+    .job-flow { grid-template-columns: 1fr; gap: 0; }
+    .job-flow div { display: grid; grid-template-columns: 4.5rem 1fr; align-items: baseline; padding: .5rem 0; }
+}
 .samples { display: flex; align-items: end; gap: .45rem; height: 5rem; padding: 0; list-style: none; border-bottom: 1px solid #64756a; }
 .samples li { width: min(3rem, 8%); height: var(--height); background: #b7f68a; border-radius: .2rem .2rem 0 0; }
 #dead-jobs li { margin-block: .5rem; }

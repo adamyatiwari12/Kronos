@@ -7,6 +7,14 @@ const labels = {
     succeeded: "Succeeded", failed: "Failed", retried: "Retry scheduled",
     retry_ready: "Ready to retry", requeued_by_watchdog: "Worker stopped. Job queued again.",
 };
+const reportMilestones = {
+    submitted: "Kronos saved your request in the queue.",
+    started: "A worker started the report task.",
+    succeeded: "The worker finished the report task without an error.",
+    retried: "The task hit an error. Kronos will try again.",
+    requeued_by_watchdog: "The worker stopped responding. Kronos put the task back in the queue.",
+    failed: "The report task stopped without finishing.",
+};
 
 async function json(url, options = {}) {
     const response = await fetch(url, { signal: AbortSignal.timeout(8000), ...options });
@@ -43,21 +51,29 @@ async function loadRecording() {
     const { events } = recording;
     const list = $("recorded-events");
     const replay = $("replay-recording");
+    const milestones = Array.from($("recorded-summary").children, (step) => ({
+        step,
+        index: events.findIndex((event) => event.event_type === step.dataset.event),
+    }));
     showTimeline(list, events);
-    list.hidden = false;
+    $("recorded-details").hidden = false;
     replay.hidden = false;
-    $("recorded-summary").hidden = true;
     replay.addEventListener("click", async () => {
         replay.disabled = true;
-        list.style.minHeight = `${list.offsetHeight}px`;
+        for (const { step, index } of milestones) {
+            step.toggleAttribute("data-waiting", index >= 0);
+        }
+        list.replaceChildren();
         const start = Date.parse(events[0].timestamp);
         const clock = performance.now();
         for (const [index, event] of events.entries()) {
             const offset = Date.parse(event.timestamp) - start;
             await delay(Math.max(0, offset - (performance.now() - clock)));
             showTimeline(list, events.slice(0, index + 1));
+            for (const milestone of milestones) {
+                if (milestone.index === index) milestone.step.removeAttribute("data-waiting");
+            }
         }
-        list.style.minHeight = "";
         replay.disabled = false;
     });
 }
@@ -66,17 +82,29 @@ function showJob(job, events) {
     $("job-details").hidden = false;
     $("job-id").textContent = `#${job.id}`;
     $("worker-id").textContent = job.worker_id || "Awaiting worker";
-    $("attempt").textContent = job.attempts || "Awaiting claim";
+    $("attempt").textContent = job.attempts || "Waiting to start";
+    const story = $("live-story");
+    story.replaceChildren(...events.flatMap(({ event_type }) => {
+        const description = reportMilestones[event_type];
+        if (!description) return [];
+        const step = document.createElement("li");
+        step.textContent = description;
+        return [step];
+    }));
+    story.hidden = story.children.length === 0;
+    $("live-details").hidden = false;
     showTimeline($("live-events"), events);
     const descriptions = {
-        pending: "Queued. Waiting for a worker.",
-        claimed: "A worker claimed the job.",
-        running: "The worker is running the report.",
-        retrying: "The attempt failed. The scheduler is preparing a retry.",
-        succeeded: "Job succeeded.",
-        failed: "Job failed.",
+        pending: "Waiting for a worker.",
+        claimed: "A worker picked up the task.",
+        running: "Report task running.",
+        retrying: "Waiting to try again.",
+        succeeded: "Report task complete.",
+        failed: "Report task failed.",
     };
-    $("live-status").textContent = descriptions[job.status] || job.status;
+    const status = $("live-status");
+    const description = descriptions[job.status] || job.status;
+    if (status.textContent !== description) status.textContent = description;
 }
 
 let liveRun;
@@ -88,12 +116,12 @@ async function follow(run) {
     retry.hidden = true;
     let failures = 0;
     const deadline = Date.now() + 90000;
-    status.textContent = run.id ? "Reconnecting to your job…" : "Connecting to the API…";
+    status.textContent = run.id ? "Reconnecting to your job…" : "Connecting to the demo server…";
     while (Date.now() < deadline) {
         try {
             if (!run.id) {
                 await json(`${apiBase}/health`);
-                status.textContent = "Submitting a report job…";
+                status.textContent = "Sending your report request…";
                 const job = await json(`${apiBase}/demo/jobs`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -120,19 +148,21 @@ async function follow(run) {
             }
             failures += 1;
             status.textContent = error.status === 429
-                ? "The demo is busy. Waiting for a submission slot…"
+                ? "The demo is busy. Waiting to send your request…"
                 : run.id ? "Connection interrupted. Reconnecting to your job…"
-                    : "Waiting for the API to start. Retrying the connection…";
+                    : "Waiting for the demo server to start. Trying again…";
             await delay(Math.min(4000, 800 * failures));
         }
     }
     status.textContent = run.id ? "Live updates paused. Reconnect to keep following this job."
-        : "The API is taking longer than expected. Retry to resume this submission.";
+        : "The demo server is taking longer than expected. Retry to send the same request.";
     retry.hidden = false;
 }
 
 $("run-job").addEventListener("click", () => {
     $("job-details").hidden = true;
+    $("live-story").hidden = true;
+    $("live-details").hidden = true;
     $("live-events").replaceChildren();
     liveRun = { key: crypto.randomUUID() };
     follow(liveRun);
@@ -246,7 +276,7 @@ async function loadDeadJobs() {
     }
 }
 
-loadRecording().catch(() => { /* The static summary remains visible. */ });
+loadRecording().catch(() => { /* The static walkthrough remains visible. */ });
 json("benchmark-results.json").then(({ workload, results }) => {
     $("benchmark-context").textContent = `${workload.jobs} ${workload.job_type} jobs per run · ${workload.clients} client threads · ${workload.worker_threads} threads per worker`;
     bars("benchmark-chart", results.map((run) => [`${run.workers} worker${run.workers === 1 ? "" : "s"}`, run.successful_jobs_per_second]), " jobs/s");
