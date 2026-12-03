@@ -3,9 +3,9 @@ const $ = (id) => document.getElementById(id);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const terminal = new Set(["succeeded", "failed"]);
 const labels = {
-    submitted: "Submitted", claimed: "Claimed", started: "Started",
+    submitted: "Submitted to queue", claimed: "Picked up by worker", started: "Started",
     succeeded: "Succeeded", failed: "Failed", retried: "Retry scheduled",
-    retry_ready: "Ready to retry", requeued_by_watchdog: "Requeued after worker loss",
+    retry_ready: "Ready to retry", requeued_by_watchdog: "Worker stopped. Job queued again.",
 };
 
 async function json(url, options = {}) {
