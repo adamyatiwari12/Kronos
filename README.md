@@ -4,15 +4,37 @@ Kronos is a PostgreSQL-backed distributed job scheduler in Python. It supports c
 
 **[Kronos demo](https://adamyatiwari12.github.io/Kronos/)** · **[GitHub](https://github.com/adamyatiwari12/Kronos)**
 
-The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a recorded worker crash and recovery before contacting the API. **Run live workflow** validates a [sample sales CSV](static/sales-import.csv), then runs a dependent job that computes revenue by region from the accepted rows.
+The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It opens with a recorded StaySync run where ten property admins request complaint recommendations at once. The sales CSV beneath it shows how Kronos handles dependent jobs.
 
 ### Interview walkthrough
 
-1. Open the sample CSV and run the workflow. Validation accepts 12 orders and reports why two rows were flagged.
-2. Watch the report wait for validation. It reads the validated rows and calculates **$323.89** in total revenue.
-3. Replay the recorded run. After validation succeeded, the first report worker was stopped. A replacement worker processed the same report job and produced the same result.
+1. Click **Replay the 10 requests**. Five PGs send two requests each. Five worker processes with two slots each run all ten jobs concurrently.
+2. Follow the two jobs on the stopped worker. Kronos requeues each job with its original ID. Replacement workers finish both, and StaySync saves ten recommendations.
+3. Run the sales CSV workflow if asked about job dependencies. The sales report waits for CSV validation, then totals the accepted rows.
 
-The jobs pause briefly in the demo so their running states are visible. Expand the event logs to see the timestamps, job IDs, worker IDs, and attempts.
+The recorded run uses the real StaySync and Kronos APIs, disposable databases, and a simulated AI provider. Its timings measure this setup. The sales jobs pause briefly so their running states are visible.
+
+### Run the StaySync workload locally
+
+With StaySync checked out alongside Kronos and its backend dependencies installed, activate Kronos's Python environment and put `node`, `mongod`, `initdb`, and `pg_ctl` on your path.
+
+```bash
+bash scripts/with-local-postgres.sh python benchmark/staysync_burst.py --staysync ../StaySync --crash-worker
+```
+
+The runner sends ten requests through StaySync with ten property-admin sessions. It checks that a repeated request returns the existing job, that the public Kronos API cannot read private jobs, and that each recommendation cites evidence from its own PG. With `--crash-worker`, it stops one test worker and verifies that the interrupted jobs finish on a different worker. Add `--output /tmp/staysync-burst.json` to save a replay.
+
+### Connect the two services
+
+StaySync owns complaints, authorizes property admins, and stores recommendations. Kronos owns job IDs, status, and attempts. The queue stores PG, complaint, and request identifiers. Workers invoke StaySync’s triage service over an authenticated callback. StaySync loads the complaint context.
+
+| Service | Configuration |
+| --- | --- |
+| StaySync backend | `KRONOS_URL` points at Kronos. Set `KRONOS_SERVICE_TOKEN` and `STAYSYNC_WORKER_TOKEN`. |
+| Kronos API | Set the same `KRONOS_SERVICE_TOKEN` as StaySync. |
+| Kronos workers | `STAYSYNC_API_URL` points at StaySync. Set the same `STAYSYNC_WORKER_TOKEN` as StaySync. |
+
+Use private service addresses for the two server-to-server calls. Run `init_db.py` before restarting Kronos against an existing database. Compose defaults to five worker processes and two slots each. Set `WORKER_REPLICAS` and `WORKER_THREADS` to match your AI provider limits. Ten admins can queue ten jobs even with fewer than ten slots. Extra jobs wait for a worker.
 ---
 
 ## What makes this interesting
@@ -291,6 +313,8 @@ The runner also supports `linear`, `tree`, and seeded `random` graphs. It report
 | `POST` | `/jobs` | Submit a job. Body: `{type, payload, priority, depends_on?}` |
 | `POST` | `/demo/jobs` | Submit a sales report over fixed sample data with a UUID `request_id` for safe retries |
 | `POST` | `/demo/workflows` | Submit linked validation and report jobs with a UUID `request_id` |
+| `POST` | `/internal/triage/jobs` | Queue a StaySync triage job. Requires the service token. |
+| `GET` | `/internal/triage/jobs/{id}` | Read a triage job using the service token, PG ID, and complaint ID |
 | `GET` | `/health` | Check API and database readiness |
 | `GET` | `/jobs/{id}` | Status, attempts, timestamps, error, and any saved result |
 | `GET` | `/jobs/{id}/timeline` | Full event log across all workers |

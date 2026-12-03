@@ -1,0 +1,316 @@
+{
+  "admins": 10,
+  "properties": 5,
+  "workers": 5,
+  "slots_per_worker": 2,
+  "peak_running": 10,
+  "workers_used": 5,
+  "completed": 10,
+  "saved_recommendations": 10,
+  "recovered_jobs": 2,
+  "stopped_worker": "worker-f464f961",
+  "max_enqueue_ms": 51.9,
+  "elapsed_ms": 3315,
+  "jobs": [
+    {
+      "property": "PG 1",
+      "admin": "Admin 1",
+      "job_id": 3,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 5
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 891
+        },
+        {
+          "event": "started",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 893
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 2373
+        }
+      ]
+    },
+    {
+      "property": "PG 1",
+      "admin": "Admin 2",
+      "job_id": 5,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 6
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 891
+        },
+        {
+          "event": "started",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 893
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 2379
+        }
+      ]
+    },
+    {
+      "property": "PG 2",
+      "admin": "Admin 1",
+      "job_id": 10,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 18
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 904
+        },
+        {
+          "event": "started",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 907
+        },
+        {
+          "event": "requeued_by_watchdog",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 3091
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3299
+        },
+        {
+          "event": "started",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3303
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3315
+        }
+      ]
+    },
+    {
+      "property": "PG 2",
+      "admin": "Admin 2",
+      "job_id": 4,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 6
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 893
+        },
+        {
+          "event": "started",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 895
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 2375
+        }
+      ]
+    },
+    {
+      "property": "PG 3",
+      "admin": "Admin 1",
+      "job_id": 8,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 11
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 894
+        },
+        {
+          "event": "started",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 897
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 2294
+        }
+      ]
+    },
+    {
+      "property": "PG 3",
+      "admin": "Admin 2",
+      "job_id": 7,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 10
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 894
+        },
+        {
+          "event": "started",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 898
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 2383
+        }
+      ]
+    },
+    {
+      "property": "PG 4",
+      "admin": "Admin 1",
+      "job_id": 9,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 15
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 902
+        },
+        {
+          "event": "started",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 904
+        },
+        {
+          "event": "requeued_by_watchdog",
+          "worker": "worker-f464f961",
+          "elapsed_ms": 3091
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3297
+        },
+        {
+          "event": "started",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3300
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-853e6df1",
+          "elapsed_ms": 3311
+        }
+      ]
+    },
+    {
+      "property": "PG 4",
+      "admin": "Admin 2",
+      "job_id": 6,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 8
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 894
+        },
+        {
+          "event": "started",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 897
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-d6f8f406",
+          "elapsed_ms": 2376
+        }
+      ]
+    },
+    {
+      "property": "PG 5",
+      "admin": "Admin 1",
+      "job_id": 1,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 0
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 891
+        },
+        {
+          "event": "started",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 893
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-8f102f7e",
+          "elapsed_ms": 2370
+        }
+      ]
+    },
+    {
+      "property": "PG 5",
+      "admin": "Admin 2",
+      "job_id": 2,
+      "events": [
+        {
+          "event": "submitted",
+          "worker": null,
+          "elapsed_ms": 3
+        },
+        {
+          "event": "claimed",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 891
+        },
+        {
+          "event": "started",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 893
+        },
+        {
+          "event": "succeeded",
+          "worker": "worker-a3dc5e57",
+          "elapsed_ms": 2387
+        }
+      ]
+    }
+  ]
+}

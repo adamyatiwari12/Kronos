@@ -46,6 +46,11 @@ dl { margin: 1rem 0; padding: .8rem; background: #111816; border-radius: .5rem; 
 .report-table { width: 100%; margin: .45rem 0; border-collapse: collapse; font-size: .85rem; }
 .report-table th, .report-table td { padding: .3rem; text-align: left; border-bottom: 1px solid #36403b; }
 .report-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.triage-demo { margin-bottom: 1.5rem; }
+.triage-table { overflow-x: auto; }
+.triage-table :is(th, td):last-child { text-align: left; }
+.triage-table td:nth-child(4) { color: #d4e7da; }
+.triage-table td:nth-child(5) { font-family: ui-monospace, monospace; }
 button { background: #b7f68a; color: #172411; border: 1px solid transparent; border-radius: .5rem; font: inherit; font-weight: 700; padding: .6rem .85rem; cursor: pointer; }
 button.secondary { background: transparent; color: #e1eee2; border-color: #64756a; }
 button:disabled { opacity: .6; cursor: default; }

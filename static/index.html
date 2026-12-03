@@ -3,24 +3,46 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Run a CSV-to-sales-report workflow on Kronos, a PostgreSQL-backed job scheduler.">
+    <meta name="description" content="See how Kronos handles ten StaySync triage requests across five properties.">
     <title>Kronos · Job Scheduler</title>
-    <link rel="stylesheet" href="demo.css?v=4">
+    <link rel="stylesheet" href="demo.css?v=5">
     <script defer src="config.js"></script>
     <script defer src="demo.js?v=5"></script>
+    <script type="module" src="triage-demo.js"></script>
 </head>
 <body>
     <header><a class="brand" href="./" aria-label="Kronos home"><span aria-hidden="true">◈</span> Kronos</a><a href="https://github.com/adamyatiwari12/Kronos">Source ↗</a></header>
     <main>
         <div class="intro">
-            <h1>From order file to sales report</h1>
-            <p>Kronos runs jobs in the background so an app can keep responding. See it check an orders CSV, flag invalid rows, and total the valid sales by region.</p>
+            <h1>Background jobs for StaySync</h1>
+            <p>When property admins request complaint recommendations, StaySync puts the work in Kronos’s queue. Free workers handle separate requests in parallel.</p>
             <dl class="job-flow" aria-label="How a background job runs">
                 <div><dt>Job</dt><dd>A task the app asks Kronos to run.</dd></div>
                 <div><dt>Queue</dt><dd>Where tasks wait until a worker is free.</dd></div>
                 <div><dt>Worker</dt><dd>A program that takes a task from the queue and runs it.</dd></div>
             </dl>
         </div>
+        <section class="panel triage-demo" aria-labelledby="triage-title">
+            <div class="section-heading">
+                <h2 id="triage-title">Ten admins request triage together</h2>
+                <button id="replay-triage" type="button" hidden>Replay the 10 requests</button>
+            </div>
+            <p>Recorded with the StaySync app, real Kronos workers, and a simulated AI provider. An interrupted job returns to the queue so another worker can finish it.</p>
+            <p id="triage-replay-status" role="status">Loading the recorded workload…</p>
+            <dl id="triage-summary" hidden>
+                <div><dt>Properties</dt><dd id="triage-properties"></dd></div>
+                <div><dt>Worker processes</dt><dd id="triage-workers"></dd></div>
+                <div><dt>Peak simultaneous jobs</dt><dd id="triage-peak"></dd></div>
+                <div><dt>Completed</dt><dd id="triage-completed"></dd></div>
+            </dl>
+            <div id="triage-table" class="triage-table" hidden>
+                <table class="report-table">
+                    <thead><tr><th scope="col">Property</th><th scope="col">Admin</th><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Worker</th></tr></thead>
+                    <tbody id="triage-rows"></tbody>
+                </table>
+            </div>
+        </section>
+        <h2>Job dependencies with a sales CSV</h2>
         <div class="runs">
             <section class="panel recorded" aria-labelledby="recorded-title">
                 <span class="label">Recorded crash recovery</span>
