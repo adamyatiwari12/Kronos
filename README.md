@@ -263,6 +263,17 @@ bash scripts/with-local-postgres.sh python benchmark/run.py \
 
 Throughput counts successful completions per second across the full run. Latencies run from submission to observed completion and include queue and polling time. The [raw results](static/benchmark-results.json) report the environment, p50/p95/p99, all outcome counts, and successful job latencies.
 
+### Dependency ordering benchmark
+
+With the local Compose stack running, submit a graph of simulated jobs and check whether workers claim each child after every parent succeeds.
+
+```bash
+DATABASE_URL="postgresql://postgres:password@127.0.0.1:${KRONOS_POSTGRES_PORT:-5433}/job_scheduler" \
+  python benchmark/dag_benchmark.py --shape diamond --jobs 10 --timeout 30
+```
+
+The runner also supports `linear`, `tree`, and seeded `random` graphs. It reports the active worker count, elapsed time, job outcomes, dependency violations, and repeated starts. A timeout, failed job, or failed ordering check produces a nonzero exit code.
+
 ---
 
 ## API reference
@@ -306,6 +317,8 @@ docker compose up --build
 ```
 
 Open the dashboard at `http://localhost:8000/static/`. To apply schema changes to an existing Compose database, run `docker compose run --rm api python init_db.py` before starting the upgraded workers and API.
+
+Compose publishes PostgreSQL on `127.0.0.1:5433` by default. Set `KRONOS_POSTGRES_PORT` to choose another host port. Services inside Compose connect to `postgres:5432`.
 
 For host-side tests and benchmarks, install `requirements.txt` into a Python virtual environment and place PostgreSQL's local server tools on your path. Run the commands above with that environment active.
 
