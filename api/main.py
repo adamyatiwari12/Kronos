@@ -7,6 +7,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 import sys
 import os
+import json
 import time
 import threading
 from uuid import UUID
@@ -15,6 +16,7 @@ from fastapi.responses import JSONResponse
 # Add the parent directory to sys.path to be able to import db
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event
+from sales_report import SALES_REPORT_TYPE, SAMPLE_ORDERS_PATH
 
 app = FastAPI(title="Job Scheduler API")
 
@@ -131,14 +133,15 @@ def submit_demo_job(request: DemoJobRequest):
         allowed, retry_after_ms = demo_rate_limiter.consume()
         if not allowed:
             return JSONResponse(status_code=429, content={"retry_after_ms": retry_after_ms})
+        orders = json.loads(SAMPLE_ORDERS_PATH.read_text(encoding="utf-8"))
         cur.execute(
             """
-            INSERT INTO jobs (type, priority, demo_request_id)
-            VALUES ('generate_report', 5, %s)
+            INSERT INTO jobs (type, payload, priority, demo_request_id)
+            VALUES (%s, %s, 5, %s)
             ON CONFLICT (demo_request_id) DO NOTHING
             RETURNING id, type, status, created_at
             """,
-            (request_id,),
+            (SALES_REPORT_TYPE, psycopg2.extras.Json({"orders": orders}), request_id),
         )
         if job := cur.fetchone():
             log_event(conn, job["id"], "submitted")
@@ -154,7 +157,8 @@ def get_job_status(job_id: int):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT id, type, payload, priority, status, worker_id, attempts, created_at, claimed_at, finished_at, error
+                SELECT id, type, payload, priority, status, worker_id, attempts, created_at, claimed_at, finished_at, error,
+                    result
                 FROM jobs
                 WHERE id = %s;
                 """,
@@ -265,7 +269,6 @@ def replay_dead_job(dead_job_id: int):
 @app.get("/benchmark/results")
 def get_benchmark_results():
     """Return the latest benchmark results."""
-    import json
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]

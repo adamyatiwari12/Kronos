@@ -1,62 +1,71 @@
 {
   "job_id": 1,
-  "type": "generate_report",
+  "type": "sample_sales_report",
   "events": [
     {
       "event_type": "submitted",
       "worker_id": null,
       "metadata": null,
-      "timestamp": "2026-12-03T19:04:23.227301+05:30"
+      "timestamp": "2026-12-03T23:00:47.742359+05:30"
     },
     {
       "event_type": "claimed",
-      "worker_id": "worker-662c1f31",
+      "worker_id": "worker-7123953b",
       "metadata": {
         "attempt": 1
       },
-      "timestamp": "2026-12-03T19:04:23.278236+05:30"
+      "timestamp": "2026-12-03T23:00:47.799382+05:30"
     },
     {
       "event_type": "started",
-      "worker_id": "worker-662c1f31",
+      "worker_id": "worker-7123953b",
       "metadata": {
         "attempt": 1
       },
-      "timestamp": "2026-12-03T19:04:23.279992+05:30"
+      "timestamp": "2026-12-03T23:00:47.801052+05:30"
     },
     {
       "event_type": "requeued_by_watchdog",
-      "worker_id": "worker-662c1f31",
+      "worker_id": "worker-7123953b",
       "metadata": {
         "attempt": 1,
-        "old_worker_id": "worker-662c1f31"
+        "old_worker_id": "worker-7123953b"
       },
-      "timestamp": "2026-12-03T19:04:25.404854+05:30"
+      "timestamp": "2026-12-03T23:00:49.908146+05:30"
     },
     {
       "event_type": "claimed",
-      "worker_id": "worker-fc6e8723",
+      "worker_id": "worker-dc25fc6b",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T19:04:26.373721+05:30"
+      "timestamp": "2026-12-03T23:00:50.884580+05:30"
     },
     {
       "event_type": "started",
-      "worker_id": "worker-fc6e8723",
+      "worker_id": "worker-dc25fc6b",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T19:04:26.378341+05:30"
+      "timestamp": "2026-12-03T23:00:50.889642+05:30"
     },
     {
       "event_type": "succeeded",
-      "worker_id": "worker-fc6e8723",
+      "worker_id": "worker-dc25fc6b",
       "metadata": {
         "attempt": 2
       },
-      "timestamp": "2026-12-03T19:04:28.845183+05:30"
+      "timestamp": "2026-12-03T23:00:52.398696+05:30"
     }
   ],
+  "result": {
+    "order_count": 12,
+    "total_revenue_cents": 32389,
+    "revenue_by_region_cents": {
+      "East": 8896,
+      "West": 10697,
+      "Central": 12796
+    }
+  },
   "capture": "Local crash-recovery integration test on PostgreSQL"
 }

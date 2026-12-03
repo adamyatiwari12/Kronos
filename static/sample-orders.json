@@ -1,0 +1,14 @@
+[
+  {"id": 101, "region": "East", "amount_cents": 1299},
+  {"id": 102, "region": "West", "amount_cents": 5000},
+  {"id": 103, "region": "Central", "amount_cents": 3199},
+  {"id": 104, "region": "East", "amount_cents": 3499},
+  {"id": 105, "region": "West", "amount_cents": 1299},
+  {"id": 106, "region": "Central", "amount_cents": 2599},
+  {"id": 107, "region": "East", "amount_cents": 2499},
+  {"id": 108, "region": "West", "amount_cents": 2399},
+  {"id": 109, "region": "Central", "amount_cents": 1499},
+  {"id": 110, "region": "East", "amount_cents": 1599},
+  {"id": 111, "region": "West", "amount_cents": 1999},
+  {"id": 112, "region": "Central", "amount_cents": 5499}
+]

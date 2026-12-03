@@ -7,10 +7,11 @@ import random
 import threading
 import signal
 import concurrent.futures
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event, record_failed_job
+from sales_report import SALES_REPORT_TYPE, build_sales_report
 
 WORKER_ID = f"worker-{uuid.uuid4().hex[:8]}"
 WORKER_THREADS = int(os.environ.get("WORKER_THREADS", "4"))
@@ -96,6 +97,11 @@ def claim_job(conn):
 def run_handler(job):
     job_type = job["type"]
     print(f"[{WORKER_ID}] Executing job {job['id']} of type {job_type}")
+    if job_type == SALES_REPORT_TYPE:
+        # Give viewers time to see the running state before the report appears.
+        time.sleep(1.5)
+        return build_sales_report(job["payload"]["orders"])
+
     if job_type == "send_email":
         time.sleep(0.5)
         print(f"[{WORKER_ID}] Payload: {job.get('payload')}")
@@ -130,7 +136,7 @@ def execute_job(job):
         log_event(conn, job_id, "started", WORKER_ID, {"attempt": attempt})
 
     try:
-        run_handler(job)
+        result = run_handler(job)
     except Exception as error:
         handle_job_failure(job, claim, attempt, str(error))
         return
@@ -138,10 +144,10 @@ def execute_job(job):
     with get_db_connection() as conn, conn, conn.cursor() as cur:
         cur.execute(
             """
-            UPDATE jobs SET status = 'succeeded', finished_at = NOW(), error = NULL
+            UPDATE jobs SET status = 'succeeded', finished_at = NOW(), error = NULL, result = %s
             WHERE id = %s AND worker_id = %s AND claimed_at = %s AND status = 'running'
             """,
-            claim,
+            (Json(result) if result is not None else None, *claim),
         )
         if not cur.rowcount:
             return

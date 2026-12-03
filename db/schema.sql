@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS demo_request_id UUID;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS result JSONB;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_demo_request ON jobs(demo_request_id);
 
 CREATE TABLE IF NOT EXISTS worker_heartbeats (

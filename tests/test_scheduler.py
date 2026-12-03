@@ -12,6 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_REPORT = {
+    "order_count": 12,
+    "total_revenue_cents": 32389,
+    "revenue_by_region_cents": {"Central": 12796, "East": 8896, "West": 10697},
+}
 
 
 @unittest.skipUnless(os.environ.get("KRONOS_TEST_DATABASE_URL"), "Requires a disposable PostgreSQL database")
@@ -64,7 +69,7 @@ class SchedulerIntegrationTests(unittest.TestCase):
 
     def test_crash_recovery_and_final_attempt(self):
         starter = self.launch("worker/worker.py")
-        job_id = self.submit("generate_report")
+        job_id = self.api.submit_demo_job(self.api.DemoJobRequest(request_id=uuid4()))["id"]
         exhausted = self.submit("generate_report", max_attempts=1)
         initial = self.wait_for(
             lambda: self.status(exhausted, "running") and self.status(job_id, "running"),
@@ -78,6 +83,7 @@ class SchedulerIntegrationTests(unittest.TestCase):
         recovered = self.wait_for(lambda: self.status(job_id, "succeeded"), "replacement worker to finish")
         self.assertNotEqual(recovered["worker_id"], initial["worker_id"])
         self.assertEqual(recovered["attempts"], 2)
+        self.assertEqual(recovered["result"], EXPECTED_REPORT)
         events = self.api.get_job_timeline(job_id)
         self.assertEqual([row["event_type"] for row in events], [
             "submitted", "claimed", "started", "requeued_by_watchdog", "claimed", "started", "succeeded",
@@ -91,7 +97,7 @@ class SchedulerIntegrationTests(unittest.TestCase):
 
         if output := os.environ.get("KRONOS_RECORDING_PATH"):
             Path(output).write_text(json.dumps({
-                "job_id": job_id, "type": recovered["type"], "events": events,
+                "job_id": job_id, "type": recovered["type"], "events": events, "result": recovered["result"],
                 "capture": "Local crash-recovery integration test on PostgreSQL",
             }, default=lambda value: value.isoformat(), indent=2) + "\n")
 
@@ -171,6 +177,9 @@ class SchedulerIntegrationTests(unittest.TestCase):
                 ids = set(executor.map(lambda _: submit(), range(4)))
             self.assertEqual(len(ids), 1)
             job_id = ids.pop()
+            queued = requests.get(f"{url}/jobs/{job_id}", timeout=2)
+            queued.raise_for_status()
+            self.assertIsNone(queued.json()["result"])
             self.launch("worker/worker.py")
             self.wait_for(lambda: self.status(job_id, "succeeded"), "live demo job completion")
 
@@ -181,5 +190,8 @@ class SchedulerIntegrationTests(unittest.TestCase):
 
             events = get(f"/jobs/{job_id}/timeline").json()
             self.assertEqual([row["event_type"] for row in events], ["submitted", "claimed", "started", "succeeded"])
+            job = get(f"/jobs/{job_id}").json()
+            self.assertEqual(job["result"], EXPECTED_REPORT)
+            self.assertEqual(job["payload"]["orders"], get("/static/sample-orders.json").json())
             self.assertIn("Run a live job", get("/static/").text)
             self.assertEqual(get("/static/recorded-run.json").json()["events"][-1]["event_type"], "succeeded")
