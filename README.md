@@ -1,18 +1,19 @@
 # Kronos — Distributed Job Scheduler
 
-A production-grade distributed job scheduler built from scratch in Python. Designed to explore the hard problems of distributed systems: exactly-once execution under concurrent load, fault tolerance across worker failures, job dependency graphs, and observable system behavior through distributed tracing.
+Kronos is a PostgreSQL-backed distributed job scheduler in Python. It supports concurrent workers, crash recovery, dependency ordering, and per-job timelines.
 
-**[Live API](https://kronos-rtdz.onrender.com/static/index.html)** · **[GitHub](https://github.com/adamyatiwari12/Kronos)**
+**[Kronos demo](https://adamyatiwari12.github.io/Kronos/)** · **[GitHub](https://github.com/adamyatiwari12/Kronos)**
 
+The static demo is the intended résumé link once [GitHub Pages is deployed](#static-demo). It loads a replay of a real worker crash and recovery before contacting the API. **Run a live job** runs a simulated report and displays its worker ID, attempts, and timeline.
 ---
 
 ## What makes this interesting
 
 Most job queue tutorials stop at "submit a job, run it, done." Kronos goes further:
 
-- **Zero duplicate executions** across 10,000 concurrent-load test runs — using PostgreSQL `SKIP LOCKED` for contention-free job claiming without application-level locks
-- **Fault-tolerant recovery** — a watchdog process detects dead workers within a hard 15-second bound and atomically re-queues their orphaned jobs. Zero job loss on `kill -9` worker failure.
-- **Full job observability** — every state transition is recorded in a `job_events` table. Any job's complete lifecycle is queryable via `GET /jobs/{id}/timeline`
+- **Concurrent claims** use PostgreSQL row locks and `SKIP LOCKED` to give one worker each pending job.
+- **Crash recovery** requeues interrupted jobs with attempts remaining and moves exhausted jobs to the dead-letter queue.
+- **Job timelines** commit worker transitions and events together. View them at `GET /jobs/{id}/timeline`.
 - **Multi-threaded workers** — each worker process runs a `ThreadPoolExecutor` (default: 4 threads) with a `threading.Semaphore` for backpressure and per-thread DB connections to eliminate cross-thread contention
 - **Job dependency graphs** — jobs can declare dependencies on other jobs. A job only becomes claimable once all its dependencies have succeeded
 - **Dead letter queue** — jobs that exhaust retries are moved to a DLQ with full attempt history. Replay any dead job via `POST /dead-jobs/{id}/replay`
@@ -104,9 +105,9 @@ WHERE id = $2;
 COMMIT;
 ```
 
-`FOR UPDATE` acquires a row-level lock on the selected job. `SKIP LOCKED` tells every other worker to skip that row entirely rather than waiting behind it — they immediately move to the next available job. This eliminates the thundering herd problem and gives you contention-free multi-worker claiming with zero application-level coordination.
+`FOR UPDATE` locks the selected job row. `SKIP LOCKED` lets other workers look for another eligible row. The claim transaction updates the row and records the event together.
 
-Zero duplicate executions confirmed across 10,000 test runs under concurrent load. This is the same pattern used by Sidekiq, Delayed::Job, and PostgreSQL-backed queues in production systems at scale.
+A handler can run again after recovery, including when a worker performed an external side effect before it recorded completion. Handlers that write to external systems should make those writes idempotent. Worker transitions check the recorded worker ID and claim timestamp so a reassigned worker cannot overwrite a newer claim.
 
 ---
 
@@ -128,23 +129,17 @@ WHERE last_seen < now() - interval '15 seconds'
 AND status = 'active'
 ```
 
-For each dead worker found, it atomically:
-1. Sets `worker_heartbeats.status = 'dead'`
-2. Resets all `claimed` or `running` jobs from that worker back to `status = 'pending'`, `worker_id = null`
-3. Logs a `requeued_by_watchdog` event into `job_events` for every recovered job
+In one transaction, the watchdog marks the worker dead and requeues its interrupted claims, running jobs, and retries with attempts remaining. It records a terminal failure and dead-letter entry for each job that exhausted its attempt budget.
 
-**Recovery bound: 15 seconds.** Not an approximation — a hard ceiling you can verify by killing a worker and watching the logs.
+The defaults are a five-second heartbeat interval, a 15-second heartbeat timeout, and a 10-second watchdog polling interval. Recovery time depends on the age of the last heartbeat, the poll schedule, and database availability.
 
-To test it yourself:
+Run the crash, stale-claim, and dependency integration tests against an isolated local PostgreSQL database. The helper requires `initdb` and `pg_ctl` on your path.
+
 ```bash
-docker-compose up --scale worker=3
-
-# Submit 20 long-running jobs, then kill a worker hard
-kill -9 <worker_pid>
-
-# Watch the watchdog detect and recover within 15 seconds
-docker-compose logs watchdog
+bash scripts/with-local-postgres.sh python -m unittest discover -s tests -v
 ```
+
+Set `KRONOS_RECORDING_PATH` to export the recovery timeline recorded during the test. The bundled recording was captured locally with shorter heartbeat settings for the integration tests.
 
 ---
 
@@ -197,26 +192,13 @@ GET /jobs/{id}/dependencies
 
 ## Distributed tracing: job timeline
 
-Every state transition is written to `job_events` with a timestamp, worker ID, and metadata:
+The job timeline includes submissions, claims, starts, retries, watchdog requeues, and terminal outcomes. Worker events include the worker ID and attempt number. The API returns events in timestamp order with event ID as a tie-breaker.
 
-```
-event_type              worker_id       timestamp
-──────────────────────────────────────────────────────────────
-submitted               —               10:00:00.000
-claimed                 worker-a3f2     10:00:00.412
-started                 worker-a3f2     10:00:00.415
-retried                 worker-a3f2     10:00:01.890   {"attempt": 1, "error": "timeout"}
-requeued_by_watchdog    watchdog        10:00:17.003
-claimed                 worker-b91c     10:00:17.440
-started                 worker-b91c     10:00:17.443
-succeeded               worker-b91c     10:00:19.210
-```
-
-```bash
+```text
 GET /jobs/{id}/timeline
 ```
 
-This turns a black-box queue into a fully auditable system. You can reconstruct exactly what happened to any job, which worker touched it, and when — including watchdog recovery events. Useful for debugging flaky jobs and verifying fault tolerance in production.
+The [bundled recorded run](static/recorded-run.json) shows a watchdog requeue followed by a different worker completing attempt 2.
 
 ---
 
@@ -266,30 +248,20 @@ HTTP 429
 
 ## Benchmark results
 
-Benchmark run with `benchmark/run.py` across 1–10 concurrent client workers, 100 jobs per run. Latency measured end-to-end from job submission to completion.
+The runner starts a local API and uses 1, 2, and 4 scheduler processes in successive runs. Each run submits 48 `send_email` jobs (a simulated 500 ms handler) with 12 client threads, two threads per worker, and 200 ms status polling.
 
-| Workers | Jobs/sec | p50 (ms) | p95 (ms)  | p99 (ms)  |
-|---------|----------|----------|-----------|-----------|
-| 1       | 1.00     | 1,028.6  | 1,071.0   | 1,122.7   |
-| 2       | 1.98     | 992.2    | 1,099.7   | 1,108.4   |
-| 4       | 3.82     | 1,023.8  | 1,092.0   | 1,108.9   |
-| 6       | 5.51     | 1,010.6  | 1,091.7   | 1,136.7   |
-| 8       | 6.57     | 1,020.3  | 1,534.6   | 1,553.6   |
-| 10      | 8.27     | 1,047.3  | 1,549.0   | 1,568.6   |
-
-**Key observations:**
-
-- **Throughput scales near-linearly from 1→6 workers** (~0.9 jobs/sec per added worker), confirming that `SKIP LOCKED` eliminates lock contention and workers don't block each other.
-- **Inflection point at 8 workers** — throughput gains drop from ~0.9/worker to ~0.53/worker. Adding workers 8–10 yields diminishing returns.
-- **p50 stays flat (~1,000ms) across all worker counts** — this is the simulated job execution time (sleep-based handlers), not scheduling overhead. Scheduling overhead is sub-millisecond.
-- **p95/p99 spike at 8+ workers** (1,071ms → 1,549ms) — caused by DB connection pool exhaustion and increased lock contention as aggressive polling from multiple clients saturates the pool. This is the bottleneck, not the workers themselves.
-
-**Bottleneck diagnosis:** The API limits its connection pool size. At 8+ workers, concurrent claim attempts saturate the pool — some threads wait for a connection before they can even attempt `SKIP LOCKED`. Fix: increase `max_connections` in the pool config, or implement adaptive poll backoff under high queue depth to reduce contention.
-
-Run it yourself:
 ```bash
-python benchmark/run.py --workers 1 2 4 6 8 10 --jobs 100
+bash scripts/with-local-postgres.sh python benchmark/run.py \
+  --workers 1 2 4 --worker-threads 2 --clients 12 --jobs 48 --type send_email
 ```
+
+| Worker processes | Successful jobs/sec | p95 latency | Completed |
+| ---: | ---: | ---: | ---: |
+| 1 | 3.61 | 3.60s | 48/48 |
+| 2 | 6.50 | 2.55s | 48/48 |
+| 4 | 7.78 | 2.17s | 48/48 |
+
+Throughput counts successful completions per second across the full run. Latencies run from submission to observed completion and include queue and polling time. The [raw results](static/benchmark-results.json) report the environment, p50/p95/p99, all outcome counts, and successful job latencies.
 
 ---
 
@@ -298,6 +270,8 @@ python benchmark/run.py --workers 1 2 4 6 8 10 --jobs 100
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/jobs` | Submit a job. Body: `{type, payload, priority, depends_on?}` |
+| `POST` | `/demo/jobs` | Submit a fixed report job with a UUID `request_id` for safe retries |
+| `GET` | `/health` | Check API and database readiness |
 | `GET` | `/jobs/{id}` | Status, attempts, timestamps, error |
 | `GET` | `/jobs/{id}/timeline` | Full event log across all workers |
 | `GET` | `/jobs/{id}/dependencies` | Dependency tree with live statuses |
@@ -326,22 +300,14 @@ Job handlers simulate real work with `sleep`. The scheduler's behavior around th
 **Requirements:** Docker, Docker Compose
 
 ```bash
-git clone https://github.com/yourusername/kronos
-cd kronos
-
-# Copy the example env file and set your local DB URL
-cp .env.example .env
-
-# Boot the full system — PostgreSQL + API + Worker + Watchdog
-docker-compose up
+git clone https://github.com/adamyatiwari12/Kronos.git
+cd Kronos
+docker compose up --build
 ```
 
-`docker-compose up` starts PostgreSQL, runs `init_db.py` to create tables, spawns the worker and watchdog, and opens the API on `http://localhost:8000`. The full distributed system in one command.
+Open the dashboard at `http://localhost:8000/static/`. To apply schema changes to an existing Compose database, run `docker compose run --rm api python init_db.py` before starting the upgraded workers and API.
 
-**Run the benchmark:**
-```bash
-python benchmark/run.py --workers 1 2 4 6 8 10 --jobs 100
-```
+For host-side tests and benchmarks, install `requirements.txt` into a Python virtual environment and place PostgreSQL's local server tools on your path. Run the commands above with that environment active.
 
 **Environment variables:**
 
@@ -349,13 +315,25 @@ python benchmark/run.py --workers 1 2 4 6 8 10 --jobs 100
 |----------|---------|-------------|
 | `DATABASE_URL` | (required) | PostgreSQL connection string |
 | `WORKER_THREADS` | `4` | Threads per worker process |
-| `POLL_INTERVAL` | `1.0` | Seconds between claim attempts (idle) |
+| `HEARTBEAT_INTERVAL_SECONDS` | `5` | Seconds between worker heartbeats |
+| `HEARTBEAT_TIMEOUT_SECONDS` | `15` | Heartbeat age eligible for recovery |
+| `WATCHDOG_POLL_SECONDS` | `10` | Seconds between watchdog checks |
+| `DEMO_ALLOWED_ORIGINS` | empty | Comma-separated browser origins for the static demo |
 | `RATE_LIMIT_RPS` | `20` | Sustained job submission rate |
 | `RATE_LIMIT_CAPACITY` | `100` | Burst token capacity |
 
 ---
 
 ## Deployment
+
+### Static demo
+
+1. In the GitHub repository's Pages settings, select **GitHub Actions** as the source.
+2. Set the Render service environment variable `DEMO_ALLOWED_ORIGINS` to `https://adamyatiwari12.github.io` and deploy the API changes.
+3. Set the repository Actions variable `KRONOS_API_URL` if your API origin differs from the existing Render URL.
+4. Run the **Deploy Kronos demo** workflow and use its Pages URL on your résumé.
+
+The static page loads the recorded timeline and benchmark from GitHub Pages. It contacts the API only when a visitor runs a job or enables live metrics.
 
 Kronos is deployed as a single Docker container on Render's free tier, with a separate managed PostgreSQL instance.
 
@@ -404,7 +382,7 @@ CMD ["bash", "start.sh"]
 - **API:** `https://your-api.onrender.com`
 - **Metrics:** `https://your-api.onrender.com/metrics`
 
-> **Note:** Render's free Web Service spins down after 15 minutes of inactivity. The first request after idle takes ~30 seconds to cold-start. This is a free tier constraint, not a system limitation.
+If the API has gone idle, the first live request can wait for a cold start. The demo shows connection and retry status during that wait.
 
 ---
 
@@ -459,14 +437,14 @@ jobs_completed int          last_error    text
                             died_at       timestamptz
 ```
 
-`status` is the state machine: `pending → claimed → running → succeeded / failed / retrying`. Every transition is a single atomic `UPDATE` — and every transition is also logged to `job_events`.
+`status` is the state machine: `pending → claimed → running → succeeded / failed / retrying`. Worker state changes and their events commit in the same transaction.
 
 ---
 
 ## Design decisions
 
 **Why PostgreSQL and not Redis?**
-Redis-based queues (Sidekiq, Bull) are faster but lose durability on crash without AOF persistence configured correctly. PostgreSQL gives ACID guarantees and `SKIP LOCKED` at the cost of some raw throughput — the right tradeoff when exactly-once execution and auditability matter more than maximum throughput.
+PostgreSQL handles durable job state, dependency checks, and concurrent claiming in the same database. The jobs table and event history can be updated in a single transaction.
 
 **Why `SKIP LOCKED` over application-level locking?**
 Application mutexes don't work across processes or machines. DB-level row locking does. `SKIP LOCKED` specifically avoids the thundering herd problem — workers don't queue up behind a locked row, they move on immediately. This is what makes horizontal scaling work cleanly.
