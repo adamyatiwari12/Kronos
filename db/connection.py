@@ -50,3 +50,24 @@ def log_event(conn, job_id, event_type, worker_id=None, metadata=None):
             """,
             (job_id, event_type, worker_id, Json(metadata) if metadata else None)
         )
+
+
+
+def record_failed_job(conn, job_id, worker_id, attempt, reason, error):
+    """Record a terminal failure after its caller updates and locks the job row."""
+    log_event(conn, job_id, "failed", worker_id, {"attempt": attempt, "error": error})
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO dead_jobs (original_job_id, type, payload, failure_reason, last_error, attempt_history)
+            SELECT j.id, j.type, j.payload, %s, %s,
+                (SELECT jsonb_agg(jsonb_build_object(
+                    'attempt_num', (e.metadata->>'attempt')::int,
+                    'error', e.metadata->>'error',
+                    'timestamp', e.created_at
+                ) ORDER BY e.created_at, e.id)
+                 FROM job_events e WHERE e.job_id = j.id AND e.event_type IN ('retried', 'failed'))
+            FROM jobs j WHERE j.id = %s
+            """,
+            (reason, error, job_id),
+        )

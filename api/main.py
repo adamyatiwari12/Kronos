@@ -123,7 +123,7 @@ def get_job_timeline(job_id: int):
                 SELECT event_type, worker_id, metadata, created_at as timestamp
                 FROM job_events
                 WHERE job_id = %s
-                ORDER BY created_at ASC;
+                ORDER BY created_at ASC, id ASC;
                 """,
                 (job_id,)
             )
