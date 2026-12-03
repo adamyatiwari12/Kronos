@@ -22,6 +22,7 @@ services:
       - "8000:8000"
     environment:
       - DATABASE_URL=postgresql://postgres:password@postgres:5432/job_scheduler
+      - KRONOS_SERVICE_TOKEN=${KRONOS_SERVICE_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,11 +32,14 @@ services:
     build: .
     environment:
       - DATABASE_URL=postgresql://postgres:password@postgres:5432/job_scheduler
+      - WORKER_THREADS=${WORKER_THREADS:-2}
+      - STAYSYNC_API_URL=${STAYSYNC_API_URL:-}
+      - STAYSYNC_WORKER_TOKEN=${STAYSYNC_WORKER_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
     deploy:
-      replicas: 3
+      replicas: ${WORKER_REPLICAS:-5}
     command: ["python", "worker/worker.py"]
 
   watchdog:

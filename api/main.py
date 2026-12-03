@@ -16,11 +16,14 @@ from fastapi.responses import JSONResponse
 # Add the parent directory to sys.path to be able to import db
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event
+from api.triage import router as triage_router
 from sales_report import (
     CSV_REPORT_TYPE, SALES_REPORT_TYPE, SAMPLE_CSV_PATH, SAMPLE_ORDERS_PATH, VALIDATE_CSV_TYPE,
 )
+from staysync_triage import TRIAGE_JOB_TYPE
 
 app = FastAPI(title="Job Scheduler API")
+app.include_router(triage_router)
 
 demo_origins = [
     origin.strip() for origin in os.getenv("DEMO_ALLOWED_ORIGINS", "").split(",") if origin.strip()
@@ -82,6 +85,8 @@ class JobSubmitRequest(BaseModel):
 @app.post("/jobs", status_code=201)
 def submit_job(job_req: JobSubmitRequest):
     """Submit a new job."""
+    if job_req.type == TRIAGE_JOB_TYPE:
+        raise HTTPException(status_code=422, detail="This job type requires the StaySync integration")
     allowed, retry_after_ms = job_rate_limiter.consume(1)
     if not allowed:
         return JSONResponse(
@@ -104,9 +109,14 @@ def submit_job(job_req: JobSubmitRequest):
             if job_req.depends_on:
                 for dep_id in job_req.depends_on:
                     cur.execute(
-                        "INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (%s, %s)",
-                        (new_job['id'], dep_id)
+                        """
+                        INSERT INTO job_dependencies (job_id, depends_on_job_id)
+                        SELECT %s, id FROM jobs WHERE id = %s AND type <> %s
+                        """,
+                        (new_job['id'], dep_id, TRIAGE_JOB_TYPE),
                     )
+                    if not cur.rowcount:
+                        raise HTTPException(status_code=422, detail="Dependency job not found")
             
             log_event(conn, new_job['id'], 'submitted')
             conn.commit()
@@ -205,9 +215,9 @@ def get_job_status(job_id: int):
                 SELECT id, type, payload, priority, status, worker_id, attempts, created_at, claimed_at, finished_at, error,
                     result
                 FROM jobs
-                WHERE id = %s;
+                WHERE id = %s AND type <> %s;
                 """,
-                (job_id,)
+                (job_id, TRIAGE_JOB_TYPE)
             )
             job = cur.fetchone()
             
@@ -223,12 +233,12 @@ def get_job_timeline(job_id: int):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT event_type, worker_id, metadata, created_at as timestamp
-                FROM job_events
-                WHERE job_id = %s
-                ORDER BY created_at ASC, id ASC;
+                SELECT e.event_type, e.worker_id, e.metadata, e.created_at as timestamp
+                FROM job_events e JOIN jobs j ON j.id = e.job_id
+                WHERE e.job_id = %s AND j.type <> %s
+                ORDER BY e.created_at ASC, e.id ASC;
                 """,
-                (job_id,)
+                (job_id, TRIAGE_JOB_TYPE)
             )
             events = cur.fetchall()
             
@@ -244,9 +254,10 @@ def get_job_dependencies(job_id: int):
                 SELECT d.depends_on_job_id as id, j.type, j.status, j.created_at
                 FROM job_dependencies d
                 JOIN jobs j ON d.depends_on_job_id = j.id
-                WHERE d.job_id = %s;
+                JOIN jobs child ON child.id = d.job_id
+                WHERE d.job_id = %s AND child.type <> %s AND j.type <> %s;
                 """,
-                (job_id,)
+                (job_id, TRIAGE_JOB_TYPE, TRIAGE_JOB_TYPE)
             )
             dependencies = cur.fetchall()
             
@@ -259,12 +270,13 @@ def list_jobs(status: Optional[str] = None):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if status:
                 cur.execute(
-                    "SELECT id, type, priority, status, created_at FROM jobs WHERE status = %s ORDER BY created_at DESC LIMIT 100;",
-                    (status,)
+                    "SELECT id, type, priority, status, created_at FROM jobs WHERE status = %s AND type <> %s ORDER BY created_at DESC LIMIT 100;",
+                    (status, TRIAGE_JOB_TYPE),
                 )
             else:
                 cur.execute(
-                    "SELECT id, type, priority, status, created_at FROM jobs ORDER BY created_at DESC LIMIT 100;"
+                    "SELECT id, type, priority, status, created_at FROM jobs WHERE type <> %s ORDER BY created_at DESC LIMIT 100;",
+                    (TRIAGE_JOB_TYPE,),
                 )
             jobs = cur.fetchall()
     return jobs
@@ -274,7 +286,7 @@ def list_dead_jobs():
     """List all dead jobs."""
     with get_db_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute("SELECT * FROM dead_jobs ORDER BY died_at DESC LIMIT 100;")
+            cur.execute("SELECT * FROM dead_jobs WHERE type <> %s ORDER BY died_at DESC LIMIT 100;", (TRIAGE_JOB_TYPE,))
             jobs = cur.fetchall()
     return jobs
 
@@ -284,7 +296,10 @@ def replay_dead_job(dead_job_id: int):
     with get_db_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             # 1. Fetch the dead job
-            cur.execute("SELECT original_job_id, type, payload FROM dead_jobs WHERE id = %s;", (dead_job_id,))
+            cur.execute(
+                "SELECT original_job_id, type, payload FROM dead_jobs WHERE id = %s AND type <> %s;",
+                (dead_job_id, TRIAGE_JOB_TYPE),
+            )
             dead_job = cur.fetchone()
             
             if not dead_job:
@@ -330,7 +345,7 @@ def get_metrics():
     with get_db_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             # Counts grouped by status
-            cur.execute("SELECT status, count(*) FROM jobs GROUP BY status;")
+            cur.execute("SELECT status, count(*) FROM jobs WHERE type <> %s GROUP BY status;", (TRIAGE_JOB_TYPE,))
             status_counts = {row['status']: row['count'] for row in cur.fetchall()}
             
             # Avg latency of last 100 jobs (only considering succeeded ones for valid latency)
@@ -340,11 +355,12 @@ def get_metrics():
                 FROM (
                     SELECT created_at, finished_at
                     FROM jobs
-                    WHERE status = 'succeeded' AND finished_at IS NOT NULL
+                    WHERE status = 'succeeded' AND finished_at IS NOT NULL AND type <> %s
                     ORDER BY finished_at DESC
                     LIMIT 100
                 ) as last_jobs;
-                """
+                """,
+                (TRIAGE_JOB_TYPE,),
             )
             latency_row = cur.fetchone()
             avg_latency = float(latency_row['avg_latency']) if latency_row and latency_row['avg_latency'] else 0.0

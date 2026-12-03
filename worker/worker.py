@@ -12,6 +12,7 @@ from psycopg2.extras import Json, RealDictCursor
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event, record_failed_job
 from sales_report import CSV_REPORT_TYPE, SALES_REPORT_TYPE, VALIDATE_CSV_TYPE, build_sales_report, validate_sales_csv
+from staysync_triage import TRIAGE_JOB_TYPE, PermanentTriageError, deliver_triage
 
 WORKER_ID = f"worker-{uuid.uuid4().hex[:8]}"
 WORKER_THREADS = int(os.environ.get("WORKER_THREADS", "4"))
@@ -113,6 +114,8 @@ def get_validated_orders(report_id):
 def run_handler(job):
     job_type = job["type"]
     print(f"[{WORKER_ID}] Executing job {job['id']} of type {job_type}")
+    if job_type == TRIAGE_JOB_TYPE:
+        return deliver_triage(job["payload"])
     if job_type == VALIDATE_CSV_TYPE:
         time.sleep(0.8)
         return validate_sales_csv(job["payload"]["csv"])
@@ -158,7 +161,7 @@ def execute_job(job):
     try:
         result = run_handler(job)
     except Exception as error:
-        handle_job_failure(job, claim, attempt, str(error))
+        handle_job_failure(job, claim, attempt, str(error), retryable=not isinstance(error, PermanentTriageError))
         return
 
     with get_db_connection() as conn, conn, conn.cursor() as cur:
@@ -182,9 +185,9 @@ def execute_job(job):
         )
 
 
-def handle_job_failure(job, claim, attempt, error):
+def handle_job_failure(job, claim, attempt, error, *, retryable=True):
     job_id = job["id"]
-    should_retry = attempt < job["max_attempts"]
+    should_retry = retryable and attempt < job["max_attempts"]
     backoff = 2 ** min(attempt, 10)
     with get_db_connection() as conn, conn, conn.cursor() as cur:
         cur.execute(
@@ -199,7 +202,8 @@ def handle_job_failure(job, claim, attempt, error):
             return
 
         if not should_retry:
-            record_failed_job(conn, job_id, WORKER_ID, attempt, "Max attempts reached", error)
+            reason = "Max attempts reached" if retryable else "Permanent delivery failure"
+            record_failed_job(conn, job_id, WORKER_ID, attempt, reason, error)
             return
         log_event(conn, job_id, "retried", WORKER_ID, {"attempt": attempt, "error": error, "retry_in_seconds": backoff})
 
