@@ -2,11 +2,14 @@
 
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,3 +128,58 @@ class SchedulerIntegrationTests(unittest.TestCase):
         worker.execute_job(stale_claim)
         self.assertEqual(self.api.get_job_status(job_id)["status"], "claimed")
         self.assertEqual([row["event_type"] for row in self.api.get_job_timeline(job_id)], ["submitted", "claimed"])
+
+
+    def test_live_demo_http(self):
+        import requests
+
+        origin = "https://kronos.example"
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+            server = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "api.main:app", "--fd", str(listener.fileno()), "--no-access-log"],
+                cwd=ROOT, pass_fds=(listener.fileno(),),
+                env={**os.environ, "DEMO_ALLOWED_ORIGINS": origin},
+                stdout=subprocess.DEVNULL,
+            )
+            self.addCleanup(self.stop, server)
+            def ready():
+                try:
+                    return requests.get(f"{url}/health", timeout=1).ok
+                except requests.RequestException:
+                    return False
+
+            self.wait_for(ready, "HTTP API startup")
+            headers = {
+                "Origin": origin, "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            }
+            cors = requests.options(f"{url}/demo/jobs", headers=headers, timeout=2)
+            self.assertEqual(cors.headers["Access-Control-Allow-Origin"], origin)
+
+            # Concurrent requests with one key must return the same persisted job.
+            request = {"request_id": str(uuid4())}
+
+            def submit():
+                result = requests.post(f"{url}/demo/jobs", json=request, timeout=3)
+                result.raise_for_status()
+                return result.json()["id"]
+
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                ids = set(executor.map(lambda _: submit(), range(4)))
+            self.assertEqual(len(ids), 1)
+            job_id = ids.pop()
+            self.launch("worker/worker.py")
+            self.wait_for(lambda: self.status(job_id, "succeeded"), "live demo job completion")
+
+            def get(path):
+                response = requests.get(f"{url}{path}", timeout=2)
+                response.raise_for_status()
+                return response
+
+            events = get(f"/jobs/{job_id}/timeline").json()
+            self.assertEqual([row["event_type"] for row in events], ["submitted", "claimed", "started", "succeeded"])
+            self.assertIn("Run a live job", get("/static/").text)
+            self.assertEqual(get("/static/recorded-run.json").json()["events"][-1]["event_type"], "succeeded")

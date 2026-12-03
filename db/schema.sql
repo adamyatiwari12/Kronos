@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     error TEXT
 );
 
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS demo_request_id UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_demo_request ON jobs(demo_request_id);
+
 CREATE TABLE IF NOT EXISTS worker_heartbeats (
     worker_id TEXT PRIMARY KEY,
     last_seen TIMESTAMPTZ DEFAULT NOW(),

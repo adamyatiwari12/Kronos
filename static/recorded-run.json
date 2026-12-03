@@ -1,0 +1,62 @@
+{
+  "job_id": 1,
+  "type": "generate_report",
+  "events": [
+    {
+      "event_type": "submitted",
+      "worker_id": null,
+      "metadata": null,
+      "timestamp": "2026-12-03T19:04:23.227301+05:30"
+    },
+    {
+      "event_type": "claimed",
+      "worker_id": "worker-662c1f31",
+      "metadata": {
+        "attempt": 1
+      },
+      "timestamp": "2026-12-03T19:04:23.278236+05:30"
+    },
+    {
+      "event_type": "started",
+      "worker_id": "worker-662c1f31",
+      "metadata": {
+        "attempt": 1
+      },
+      "timestamp": "2026-12-03T19:04:23.279992+05:30"
+    },
+    {
+      "event_type": "requeued_by_watchdog",
+      "worker_id": "worker-662c1f31",
+      "metadata": {
+        "attempt": 1,
+        "old_worker_id": "worker-662c1f31"
+      },
+      "timestamp": "2026-12-03T19:04:25.404854+05:30"
+    },
+    {
+      "event_type": "claimed",
+      "worker_id": "worker-fc6e8723",
+      "metadata": {
+        "attempt": 2
+      },
+      "timestamp": "2026-12-03T19:04:26.373721+05:30"
+    },
+    {
+      "event_type": "started",
+      "worker_id": "worker-fc6e8723",
+      "metadata": {
+        "attempt": 2
+      },
+      "timestamp": "2026-12-03T19:04:26.378341+05:30"
+    },
+    {
+      "event_type": "succeeded",
+      "worker_id": "worker-fc6e8723",
+      "metadata": {
+        "attempt": 2
+      },
+      "timestamp": "2026-12-03T19:04:28.845183+05:30"
+    }
+  ],
+  "capture": "Local crash-recovery integration test on PostgreSQL"
+}

@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 import psycopg2
@@ -8,6 +9,7 @@ import sys
 import os
 import time
 import threading
+from uuid import UUID
 from fastapi.responses import JSONResponse
 
 # Add the parent directory to sys.path to be able to import db
@@ -15,6 +17,18 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.connection import get_db_connection, log_event
 
 app = FastAPI(title="Job Scheduler API")
+
+demo_origins = [
+    origin.strip() for origin in os.getenv("DEMO_ALLOWED_ORIGINS", "").split(",") if origin.strip()
+]
+if demo_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=demo_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
 
 class TokenBucket:
     def __init__(self, capacity: int, refill_rate: float):
@@ -46,6 +60,7 @@ class TokenBucket:
 RATE_LIMIT_CAPACITY = int(os.environ.get("RATE_LIMIT_CAPACITY", "100"))
 RATE_LIMIT_RPS = float(os.environ.get("RATE_LIMIT_RPS", "20"))
 job_rate_limiter = TokenBucket(capacity=RATE_LIMIT_CAPACITY, refill_rate=RATE_LIMIT_RPS)
+demo_rate_limiter = TokenBucket(capacity=5, refill_rate=0.5)
 
 # Mount static directory for the dashboard UI
 import os as _os
@@ -92,6 +107,45 @@ def submit_job(job_req: JobSubmitRequest):
             log_event(conn, new_job['id'], 'submitted')
             conn.commit()
     return new_job
+
+class DemoJobRequest(BaseModel):
+    request_id: UUID
+
+
+@app.get("/health")
+def health():
+    with get_db_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1")
+    return {"status": "ok"}
+
+
+@app.post("/demo/jobs", status_code=201)
+def submit_demo_job(request: DemoJobRequest):
+    """Queue a fixed demonstration job once per client-generated request ID."""
+    request_id = str(request.request_id)
+    with get_db_connection() as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        lookup = "SELECT id, type, status, created_at FROM jobs WHERE demo_request_id = %s"
+        cur.execute(lookup, (request_id,))
+        if job := cur.fetchone():
+            return job
+        allowed, retry_after_ms = demo_rate_limiter.consume()
+        if not allowed:
+            return JSONResponse(status_code=429, content={"retry_after_ms": retry_after_ms})
+        cur.execute(
+            """
+            INSERT INTO jobs (type, priority, demo_request_id)
+            VALUES ('generate_report', 5, %s)
+            ON CONFLICT (demo_request_id) DO NOTHING
+            RETURNING id, type, status, created_at
+            """,
+            (request_id,),
+        )
+        if job := cur.fetchone():
+            log_event(conn, job["id"], "submitted")
+            return job
+        cur.execute(lookup, (request_id,))
+        return cur.fetchone()
+
 
 @app.get("/jobs/{job_id}")
 def get_job_status(job_id: int):
@@ -211,13 +265,16 @@ def replay_dead_job(dead_job_id: int):
 @app.get("/benchmark/results")
 def get_benchmark_results():
     """Return the latest benchmark results."""
-    import os
     import json
-    results_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmark", "results.json")
-    if not os.path.exists(results_path):
-        raise HTTPException(status_code=404, detail="Benchmark results not found")
-    with open(results_path, "r") as f:
-        return json.load(f)
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for results_path in (root / "static" / "benchmark-results.json", root / "benchmark" / "results.json"):
+        if results_path.is_file():
+            with results_path.open() as results:
+                return json.load(results)
+    raise HTTPException(status_code=404, detail="Benchmark results not found")
+
 
 @app.get("/metrics")
 def get_metrics():

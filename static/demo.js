@@ -1,0 +1,255 @@
+const apiBase = (window.KRONOS_API_URL || "").replace(/\/$/, "");
+const $ = (id) => document.getElementById(id);
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const terminal = new Set(["succeeded", "failed"]);
+const labels = {
+    submitted: "Submitted", claimed: "Claimed", started: "Started",
+    succeeded: "Succeeded", failed: "Failed", retried: "Retry scheduled",
+    retry_ready: "Ready to retry", requeued_by_watchdog: "Requeued after worker loss",
+};
+
+async function json(url, options = {}) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000), ...options });
+    if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+    }
+    return response.json();
+}
+
+function showTimeline(list, events) {
+    const start = Date.parse(events[0]?.timestamp);
+    list.replaceChildren(...events.map((event) => {
+        const row = document.createElement("li");
+        const time = document.createElement("time");
+        time.dateTime = event.timestamp;
+        time.textContent = `+${((Date.parse(event.timestamp) - start) / 1000).toFixed(2)}s`;
+        const detail = document.createElement("div");
+        detail.textContent = labels[event.event_type] || event.event_type;
+        const attribution = [event.worker_id, event.metadata?.attempt && `attempt ${event.metadata.attempt}`].filter(Boolean);
+        if (attribution.length) {
+            const worker = document.createElement("span");
+            worker.textContent = attribution.join(" · ");
+            detail.append(worker);
+        }
+        row.append(time, detail);
+        return row;
+    }));
+}
+
+async function loadRecording() {
+    const recording = await json("recorded-run.json");
+    const { events } = recording;
+    const list = $("recorded-events");
+    const replay = $("replay-recording");
+    showTimeline(list, events);
+    list.hidden = false;
+    replay.hidden = false;
+    $("recorded-summary").hidden = true;
+    replay.addEventListener("click", async () => {
+        replay.disabled = true;
+        list.style.minHeight = `${list.offsetHeight}px`;
+        const start = Date.parse(events[0].timestamp);
+        const clock = performance.now();
+        for (const [index, event] of events.entries()) {
+            const offset = Date.parse(event.timestamp) - start;
+            await delay(Math.max(0, offset - (performance.now() - clock)));
+            showTimeline(list, events.slice(0, index + 1));
+        }
+        list.style.minHeight = "";
+        replay.disabled = false;
+    });
+}
+
+function showJob(job, events) {
+    $("job-details").hidden = false;
+    $("job-id").textContent = `#${job.id}`;
+    $("worker-id").textContent = job.worker_id || "Awaiting worker";
+    $("attempt").textContent = job.attempts || "Awaiting claim";
+    showTimeline($("live-events"), events);
+    const descriptions = {
+        pending: "Queued. Waiting for a worker.",
+        claimed: "A worker claimed the job.",
+        running: "The worker is running the report.",
+        retrying: "The attempt failed. The scheduler is preparing a retry.",
+        succeeded: "Job succeeded.",
+        failed: "Job failed.",
+    };
+    $("live-status").textContent = descriptions[job.status] || job.status;
+}
+
+let liveRun;
+async function follow(run) {
+    const start = $("run-job");
+    const retry = $("retry-job");
+    const status = $("live-status");
+    start.disabled = true;
+    retry.hidden = true;
+    let failures = 0;
+    const deadline = Date.now() + 90000;
+    status.textContent = run.id ? "Reconnecting to your job…" : "Connecting to the API…";
+    while (Date.now() < deadline) {
+        try {
+            if (!run.id) {
+                await json(`${apiBase}/health`);
+                status.textContent = "Submitting a report job…";
+                const job = await json(`${apiBase}/demo/jobs`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ request_id: run.key }),
+                });
+                run.id = job.id;
+            }
+            // Read status first. Its transition and event commit together.
+            const job = await json(`${apiBase}/jobs/${run.id}`);
+            const events = await json(`${apiBase}/jobs/${run.id}/timeline`);
+            showJob(job, events);
+            if (terminal.has(job.status)) {
+                start.disabled = false;
+                start.textContent = "Run another job";
+                return;
+            }
+            failures = 0;
+            await delay(700);
+        } catch (error) {
+            if (error.status === 404 && run.id) {
+                status.textContent = "The server no longer has this job.";
+                start.disabled = false;
+                return;
+            }
+            failures += 1;
+            status.textContent = error.status === 429
+                ? "The demo is busy. Waiting for a submission slot…"
+                : run.id ? "Connection interrupted. Reconnecting to your job…"
+                    : "Waiting for the API to start. Retrying the connection…";
+            await delay(Math.min(4000, 800 * failures));
+        }
+    }
+    status.textContent = run.id ? "Live updates paused. Reconnect to keep following this job."
+        : "The API is taking longer than expected. Retry to resume this submission.";
+    retry.hidden = false;
+}
+
+$("run-job").addEventListener("click", () => {
+    $("job-details").hidden = true;
+    $("live-events").replaceChildren();
+    liveRun = { key: crypto.randomUUID() };
+    follow(liveRun);
+});
+$("retry-job").addEventListener("click", () => follow(liveRun));
+
+function bars(id, values, suffix = "") {
+    const max = Math.max(1, ...values.map(([, value]) => value));
+    $(id).replaceChildren(...values.map(([label, value]) => {
+        const li = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = label;
+        const bar = document.createElement("progress");
+        bar.max = max;
+        bar.value = value;
+        bar.setAttribute("aria-label", label);
+        const count = document.createElement("span");
+        count.textContent = `${value}${suffix}`;
+        li.append(name, bar, count);
+        return li;
+    }));
+}
+
+let metricsGeneration = 0;
+let metricsEnabled = false;
+let metricsTimer;
+let lastMetric;
+const completionSamples = [];
+
+function updateThroughput(succeeded) {
+    const now = performance.now();
+    if (lastMetric && succeeded >= lastMetric.succeeded) {
+        completionSamples.push((succeeded - lastMetric.succeeded) * 1000 / (now - lastMetric.now));
+        if (completionSamples.length > 12) completionSamples.shift();
+        const max = Math.max(1, ...completionSamples);
+        $("throughput").hidden = false;
+        $("throughput-chart").replaceChildren(...completionSamples.map((sample) => {
+            const bar = document.createElement("li");
+            const label = `${sample.toFixed(2)} jobs/sec`;
+            bar.style.setProperty("--height", `${Math.max(3, sample * 100 / max)}%`);
+            bar.title = label;
+            bar.setAttribute("aria-label", label);
+            return bar;
+        }));
+    }
+    lastMetric = { succeeded, now };
+}
+
+async function refreshMetrics(generation) {
+    try {
+        const data = await json(`${apiBase}/metrics`);
+        if (generation !== metricsGeneration) return;
+        $("metrics-status").textContent = `${data.active_workers} active workers · ${data.avg_latency_seconds.toFixed(2)}s mean completion time`;
+        bars("status-chart", Object.entries(data.status_counts));
+        updateThroughput(data.status_counts.succeeded || 0);
+    } catch {
+        if (generation !== metricsGeneration) return;
+        $("metrics-status").textContent = "Connecting to live metrics. Retrying…";
+    }
+    metricsTimer = setTimeout(() => refreshMetrics(generation), 5000);
+}
+
+$("load-metrics").addEventListener("click", () => {
+    metricsGeneration += 1;
+    metricsEnabled = !metricsEnabled;
+    $("load-metrics").textContent = metricsEnabled ? "Pause metrics" : "Load live metrics";
+    if (metricsEnabled) {
+        $("metrics-status").textContent = "Connecting to live metrics…";
+        refreshMetrics(metricsGeneration);
+    } else {
+        clearTimeout(metricsTimer);
+        lastMetric = undefined;
+        completionSamples.length = 0;
+        $("throughput").hidden = true;
+        $("metrics-status").textContent = "Metrics paused.";
+    }
+});
+
+if (!apiBase) {
+    $("operator").hidden = false;
+    $("load-dead-jobs").addEventListener("click", loadDeadJobs);
+}
+
+async function loadDeadJobs() {
+    const status = $("dead-jobs-status");
+    status.textContent = "Loading dead jobs…";
+    try {
+        const jobs = await json("/dead-jobs");
+        $("dead-jobs").replaceChildren(...jobs.map((job) => {
+            const row = document.createElement("li");
+            const replay = document.createElement("button");
+            row.textContent = `#${job.original_job_id} · ${job.type} · ${job.failure_reason} `;
+            replay.textContent = "Replay";
+            replay.className = "secondary";
+            replay.addEventListener("click", async () => {
+                replay.disabled = true;
+                try {
+                    await json(`/dead-jobs/${job.id}/replay`, { method: "POST" });
+                    await loadDeadJobs();
+                } catch {
+                    status.textContent = "The replay request failed. Refresh the list before retrying.";
+                    replay.disabled = false;
+                }
+            });
+            row.append(replay);
+            return row;
+        }));
+        status.textContent = jobs.length ? `${jobs.length} dead jobs` : "No dead jobs.";
+    } catch {
+        status.textContent = "Dead jobs are unavailable.";
+    }
+}
+
+loadRecording().catch(() => { /* The static summary remains visible. */ });
+json("benchmark-results.json").then(({ workload, results }) => {
+    $("benchmark-context").textContent = `${workload.jobs} ${workload.job_type} jobs per run · ${workload.clients} client threads · ${workload.worker_threads} threads per worker`;
+    bars("benchmark-chart", results.map((run) => [`${run.workers} worker${run.workers === 1 ? "" : "s"}`, run.successful_jobs_per_second]), " jobs/s");
+}).catch(() => {
+    $("benchmark-context").textContent = "Benchmark results are unavailable.";
+});
